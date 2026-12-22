@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     jwt_issuer: str = "tomato-live"
     jwt_ttl_seconds: int = Field(default=7 * 24 * 3600, ge=60, le=30 * 24 * 3600)
     payment_webhook_secret: str = "whsec_aiopen_r2_test"  # noqa: S105 - value mandated by the brief
+    webhook_tolerance_seconds: int = Field(default=300, ge=30, le=3600)
+    auto_accept_on_payment: bool = False
     eval_enabled: bool = False
 
     health_check_timeout_seconds: float = Field(default=2.0, gt=0, le=10)

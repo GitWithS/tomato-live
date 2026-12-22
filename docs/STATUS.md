@@ -1,15 +1,19 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Phase 0 — skeleton. Rules frozen in CLAUDE.md; decisions in docs/DECISIONS.md.
+Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 
 ## Done
-- Repo, README, git hygiene files
-- Architecture rules and decision records
+- Repo, docs (CLAUDE.md, DECISIONS.md), Python project, Docker Compose (Postgres 16, Redis 7)
+- FastAPI core: settings, error format, request ids, /health, /health/live, /docs
+- Alembic migrations 0001–0004, GitHub Actions CI
+- JWT auth (4 roles), /api/auth/me, admin token CLI, POST /api/eval/actors
+- Orders: idempotent creation, money rules, state machine, event log
+- Payment webhook: raw-body HMAC, freshness, replay protection, amount rules
 
-## Next
-- Python project + Docker Compose (Postgres 16, Redis 7)
-- FastAPI core: settings, error format, request ids, /health, /docs, tests
+## Next (23 Dec)
+- Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check
+- Job queue (fenced leases), presence + positions, dispatch, accept/timeout, audit, race tests
 
 ## Open questions
 ADR-0005 organiser questions; deployment target (Oracle card availability).

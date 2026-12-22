@@ -64,7 +64,7 @@ async def db() -> AsyncIterator[AsyncEngine]:
     """Direct database access for assertions; tables are emptied before each test that uses it."""
     engine = create_async_engine(TEST_DATABASE_URL)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE users CASCADE"))
+        await conn.execute(text("TRUNCATE users, webhook_events CASCADE"))
     yield engine
     await engine.dispose()
 
