@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     jwt_secret: str = INSECURE_DEV_SECRET
+    jwt_issuer: str = "tomato-live"
+    jwt_ttl_seconds: int = Field(default=7 * 24 * 3600, ge=60, le=30 * 24 * 3600)
     payment_webhook_secret: str = "whsec_aiopen_r2_test"  # noqa: S105 - value mandated by the brief
     eval_enabled: bool = False
 

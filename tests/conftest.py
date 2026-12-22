@@ -1,12 +1,17 @@
-"""Test fixtures. Tests use REAL Postgres and Redis (CLAUDE.md §9)."""
+"""Test fixtures. Tests use REAL Postgres and Redis (CLAUDE.md section 9)."""
 
 import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import Settings
 from app.main import create_app
@@ -21,9 +26,24 @@ def make_settings(**overrides: object) -> Settings:
         "database_url": TEST_DATABASE_URL,
         "redis_url": TEST_REDIS_URL,
         "health_check_timeout_seconds": 1.0,
+        "jwt_secret": "test-secret-" + "x" * 40,
     }
     base.update(overrides)
     return Settings(_env_file=None, **base)  # type: ignore[call-arg]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_database() -> None:
+    """Bring the test database to the latest schema once per test run."""
+    env = {**os.environ, "DATABASE_URL": TEST_DATABASE_URL}
+    result = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 async def client_for(app: FastAPI) -> AsyncIterator[AsyncClient]:
@@ -37,3 +57,22 @@ async def client_for(app: FastAPI) -> AsyncIterator[AsyncClient]:
 async def client() -> AsyncIterator[AsyncClient]:
     async for c in client_for(create_app(make_settings())):
         yield c
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[AsyncEngine]:
+    """Direct database access for assertions; tables are emptied before each test that uses it."""
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.execute(text("TRUNCATE users CASCADE"))
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def redis_client() -> AsyncIterator[Redis]:
+    """Direct Redis access (test database 15), flushed before each test that uses it."""
+    client = Redis.from_url(TEST_REDIS_URL, decode_responses=True)
+    await client.flushdb()
+    yield client
+    await client.aclose()

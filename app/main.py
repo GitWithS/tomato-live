@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.db import create_engine
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
 from app.core.redis import create_redis
 from app.core.request_id import RequestIdMiddleware
+from app.eval.router import router as eval_router
 from app.health.router import router as health_router
 
 DESCRIPTION = """
@@ -48,6 +50,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(eval_router)
     return app
 
 
