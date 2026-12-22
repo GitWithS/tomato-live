@@ -1,41 +1,21 @@
-# Tomato Live
-
-### Intelligent Delivery Orchestration Engine
+# Tomato Live — Intelligent Delivery Orchestration Engine
 
 **Correct by construction. Intelligent by design. Proven under load.**
 
-A backend system for intelligent food order dispatch, real-time rider tracking and reliable delivery orchestration, built for India AI Open 2026 — Round 2 (Software Engineer, Backend).
+Order dispatch and live tracking backend for India AI Open 2026 (Round 2, Software Engineer — Backend).
 
-## Planned Features
+> Status: **Phase 0 — project skeleton in progress.**
 
-- JWT authentication and role-based authorization
-- Idempotent order management and state machine
-- Concurrency-safe nearest-rider dispatch
-- Real-time rider location tracking
-- Dynamic delivery ETA
-- Secure payment webhook processing
-- Evidence-grounded AI customer support
-- Intelligent order batching
-- Surge-aware dispatch
-- System integrity monitoring and load testing
+## Architecture in one paragraph
+A FastAPI API plus a queue-driven dispatch worker. PostgreSQL 16 is the source of truth for every invariant
+(order state machine, rider capacity, single assignment) and hosts the durable job queue. Redis 7 stores live
+rider positions (GEO) and Pub/Sub nudges for SSE tracking; nothing correctness-critical depends on it.
+Dispatch never runs inside an HTTP request.
 
-## Technology Stack
+## Zero-cost deployment
+Runs entirely on free tiers: Oracle Cloud Always Free VM (preferred) or Koyeb + Neon + Upstash (fallback).
+AI support uses genuine LLM tool calling on free API tiers (Gemini, with Groq as secondary).
 
-- Python and FastAPI
-- PostgreSQL
-- Redis
-- SQLAlchemy and Alembic
-- Server-Sent Events (SSE)
-- Docker
-- Pytest
-- GitHub Actions
-
-## Development Status
-
-Project initialized on 21 December 2026.
-
-Architecture planning completed. Implementation in progress.
-
-## AI Assistance
-
-Developed independently with AI-assisted planning, technical review and coding guidance using Claude and ChatGPT.
+## AI assistance
+This project is built with AI assistance (Claude) for design review, mentoring and code suggestions.
+All code is written, run, tested and committed by the author, who is responsible for every decision.
