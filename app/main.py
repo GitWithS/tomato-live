@@ -1,0 +1,54 @@
+"""FastAPI application factory. Run with: uvicorn app.main:app"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.core.config import Settings, get_settings
+from app.core.db import create_engine
+from app.core.errors import install_error_handlers
+from app.core.logging import configure_logging
+from app.core.redis import create_redis
+from app.core.request_id import RequestIdMiddleware
+from app.health.router import router as health_router
+
+DESCRIPTION = """
+**Correct by construction. Intelligent by design. Proven under load.**
+
+Order dispatch and live tracking backend. Every error uses one format:
+`{"error": {"code", "message", "details", "request_id"}}`.
+"""
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.engine = create_engine(settings)
+        app.state.redis = create_redis(settings)
+        try:
+            yield
+        finally:
+            await app.state.redis.aclose()
+            await app.state.engine.dispose()
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=DESCRIPTION,
+        docs_url="/docs",
+        openapi_url="/openapi.json",
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.add_middleware(RequestIdMiddleware)
+    install_error_handlers(app)
+    app.include_router(health_router)
+    return app
+
+
+app = create_app()
