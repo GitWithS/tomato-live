@@ -14,6 +14,7 @@ from app.core.redis import create_redis
 from app.core.request_id import RequestIdMiddleware
 from app.eval.router import router as eval_router
 from app.health.router import router as health_router
+from app.orders.router import router as orders_router
 
 DESCRIPTION = """
 **Correct by construction. Intelligent by design. Proven under load.**
@@ -52,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(eval_router)
+    app.include_router(orders_router)
     return app
 
 
