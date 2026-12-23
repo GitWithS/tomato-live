@@ -10,6 +10,8 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - JWT auth (4 roles), /api/auth/me, admin token CLI, POST /api/eval/actors
 - Orders: idempotent creation, money rules, state machine, event log
 - Payment webhook: raw-body HMAC, freshness, replay protection, amount rules
+- Durable Postgres job queue (migration 0005_jobs) and worker (`make worker`): SKIP LOCKED claims,
+  lease-token fencing, crash recovery on restart, retries with backoff, dead jobs after 5 attempts
 
 ## Next (23 Dec)
 - Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check

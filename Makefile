@@ -1,6 +1,6 @@
 # Recipes start with ">" instead of a TAB, so copy-paste can't break them.
 .RECIPEPREFIX = >
-.PHONY: up down install dev migrate test lint fmt
+.PHONY: up down install dev worker migrate test lint fmt
 
 up:
 > docker compose up -d --wait
@@ -13,6 +13,9 @@ install:
 
 dev:
 > .venv/bin/uvicorn app.main:app --reload --port 8000
+
+worker:
+> .venv/bin/python -m app.jobs.worker
 
 migrate:
 > .venv/bin/alembic upgrade head
