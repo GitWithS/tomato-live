@@ -1,6 +1,11 @@
 """Worker loop on REAL Postgres: handlers, reschedules, failures, crash recovery, fencing, many workers."""
 
 import asyncio
+import json
+import os
+import signal
+import subprocess
+import sys
 
 import pytest
 from sqlalchemy import text
@@ -8,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.jobs.queue import ClaimedJob, claim, enqueue
 from app.jobs.worker import HANDLERS, JobContext, Worker
-from tests.conftest import make_settings
+from tests.conftest import TEST_DATABASE_URL, TEST_REDIS_URL, make_settings
 
 
 @pytest.fixture
@@ -167,3 +172,23 @@ async def test_run_loop_survives_a_database_error(db, ctx, monkeypatch):
     stop.set()
     await asyncio.wait_for(task, timeout=2)
     assert calls["n"] >= 2 and (await job_row(db, job_id))["status"] == "done"
+
+
+def test_worker_process_starts_with_all_handlers_registered():
+    """Regression: the real entry point must register every handler module (not only those in worker.py)."""
+    env = {**os.environ, "DATABASE_URL": TEST_DATABASE_URL, "REDIS_URL": TEST_REDIS_URL, "LOG_LEVEL": "INFO"}
+    proc = subprocess.Popen(  # noqa: S603 - fixed argv
+        [sys.executable, "-m", "app.jobs"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        started = json.loads(proc.stdout.readline())  # type: ignore[union-attr]
+    finally:
+        proc.send_signal(signal.SIGINT)
+        output, _ = proc.communicate(timeout=10)
+    assert started["event"] == "worker_started"
+    assert {"noop", "presence_sweep"} <= set(started["kinds"])
+    assert proc.returncode == 0 and "worker_stopped" in output

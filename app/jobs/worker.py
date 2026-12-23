@@ -1,4 +1,4 @@
-"""Background worker: claims due jobs and runs their handlers. Run with `make worker`.
+"""Background worker: claims due jobs and runs their handlers. Run with `make worker` (python -m app.jobs).
 
 Every job run is two transactions (CLAUDE.md section 5):
     1. claim()   - short transaction, commits, releases the job-row lock
@@ -14,6 +14,7 @@ import contextlib
 import os
 import signal
 import socket
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import create_engine
 from app.core.logging import configure_logging
 from app.core.redis import create_redis
-from app.jobs.queue import ClaimedJob, LeaseLost, claim, complete, fail, reschedule
+from app.jobs.queue import ClaimedJob, LeaseLost, claim, complete, enqueue_periodic, fail, reschedule
 
 log = structlog.get_logger(__name__)
 
@@ -79,6 +80,7 @@ class Worker:
         concurrency: int = 4,
         poll_seconds: float = 0.5,
         lease_seconds: float = 30.0,
+        periodic: dict[str, int] | None = None,
     ) -> None:
         self.ctx = ctx
         self.handlers = HANDLERS if handlers is None else handlers
@@ -86,6 +88,25 @@ class Worker:
         self.concurrency = concurrency
         self.poll_seconds = poll_seconds
         self.lease_seconds = lease_seconds
+        self.periodic = periodic or {}  # job kind -> run every N seconds
+        self._last_bucket: dict[str, int] = {}
+
+    async def schedule_periodic(self) -> int:
+        """Enqueue periodic jobs whose time bucket has changed. Returns how many this worker inserted.
+
+        The local clock only decides how often we TRY (once per bucket); the database clock decides the
+        bucket in the key, so workers with slightly different clocks still agree on one job per bucket.
+        """
+        inserted = 0
+        for kind, every in self.periodic.items():
+            bucket = int(time.time() // every)
+            if self._last_bucket.get(kind) == bucket:
+                continue
+            async with self.ctx.engine.begin() as conn:
+                if await enqueue_periodic(conn, kind, every) is not None:
+                    inserted += 1
+            self._last_bucket[kind] = bucket
+        return inserted
 
     async def run_once(self) -> int:
         """Claim up to `concurrency` due jobs and run them side by side. Returns how many were claimed."""
@@ -130,6 +151,7 @@ class Worker:
         log.info("worker_started", worker_id=self.worker_id, kinds=sorted(self.handlers))
         while not stop.is_set():
             try:
+                await self.schedule_periodic()
                 claimed = await self.run_once()
             except Exception:  # noqa: BLE001 - database briefly unreachable: back off, keep running
                 log.exception("worker_loop_error")
@@ -140,8 +162,14 @@ class Worker:
         log.info("worker_stopped", worker_id=self.worker_id)
 
 
+def load_handlers() -> None:
+    """Import every module that registers handlers (imported here, not at the top, to avoid import cycles)."""
+    import app.riders.jobs  # noqa: F401, PLC0415
+
+
 async def amain() -> None:
     settings = get_settings()
+    load_handlers()
     configure_logging(settings.log_level)
     engine = create_engine(settings)
     redis = create_redis(settings)
@@ -154,13 +182,10 @@ async def amain() -> None:
         concurrency=settings.worker_concurrency,
         poll_seconds=settings.worker_poll_seconds,
         lease_seconds=settings.job_lease_seconds,
+        periodic={"presence_sweep": settings.presence_sweep_seconds},
     )
     try:
         await worker.run(stop)
     finally:
         await redis.aclose()
         await engine.dispose()
-
-
-if __name__ == "__main__":
-    asyncio.run(amain())

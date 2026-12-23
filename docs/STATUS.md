@@ -12,6 +12,9 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - Payment webhook: raw-body HMAC, freshness, replay protection, amount rules
 - Durable Postgres job queue (migration 0005_jobs) and worker (`make worker`): SKIP LOCKED claims,
   lease-token fencing, crash recovery on restart, retries with backoff, dead jobs after 5 attempts
+- Rider presence: POST /api/riders/:id/location (Postgres ONLINE + last_seen_at, Redis GEO via an
+  out-of-order-safe Lua script); presence_sweep every 10 s marks riders OFFLINE after 60 s; worker entry
+  point moved to `python -m app.jobs` (fixes handlers missing when run as a script)
 
 ## Next (23 Dec)
 - Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check

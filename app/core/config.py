@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     worker_concurrency: int = Field(default=4, ge=1, le=32)
     worker_poll_seconds: float = Field(default=0.5, gt=0, le=30)
     job_lease_seconds: float = Field(default=30.0, ge=5, le=600)
+    presence_sweep_seconds: int = Field(default=10, ge=1, le=60)
 
     @field_validator("database_url")
     @classmethod

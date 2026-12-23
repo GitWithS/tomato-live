@@ -15,7 +15,7 @@ dev:
 > .venv/bin/uvicorn app.main:app --reload --port 8000
 
 worker:
-> .venv/bin/python -m app.jobs.worker
+> .venv/bin/python -m app.jobs
 
 migrate:
 > .venv/bin/alembic upgrade head

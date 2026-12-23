@@ -77,6 +77,27 @@ async def enqueue(
     ).scalar_one_or_none()
 
 
+async def enqueue_periodic(
+    conn: AsyncConnection, kind: str, every_seconds: int, *, max_attempts: int = 3
+) -> int | None:
+    """Enqueue one run of a periodic job for the current time bucket (database clock, not the worker's).
+
+    singleton_key = "<kind>:<bucket>". Every worker may try; the unique index lets exactly one row in per
+    bucket, so N workers never run the same sweep N times.
+    """
+    return (
+        await conn.execute(
+            text(
+                "INSERT INTO jobs (kind, singleton_key, max_attempts) VALUES (CAST(:kind AS text), "
+                "CAST(:kind AS text) || ':' || "
+                "CAST(floor(extract(epoch FROM clock_timestamp()) / :every) AS bigint)::text, :max_attempts) "
+                "ON CONFLICT DO NOTHING RETURNING id"
+            ),
+            {"kind": kind, "every": every_seconds, "max_attempts": max_attempts},
+        )
+    ).scalar_one_or_none()
+
+
 # Postgres has no UPDATE ... ORDER BY ... LIMIT, so we pick and lock the rows in a CTE first.
 # SKIP LOCKED: two workers claiming at the same moment get DIFFERENT jobs instead of waiting for each other.
 _CLAIM_SQL = text(

@@ -17,13 +17,13 @@ from sqlalchemy import text
 
 from app.auth.tokens import issue_token
 from app.core.errors import ApiError
+from app.riders.presence import POSITIONS_KEY as RIDER_POSITIONS_KEY
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 SEED_RADIUS_M = 2000.0
 METRES_PER_DEGREE_LAT = 111_320.0
-RIDER_POSITIONS_KEY = "riders:pos"
 
 
 class Near(BaseModel):
