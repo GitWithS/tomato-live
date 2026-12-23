@@ -164,6 +164,7 @@ class Worker:
 
 def load_handlers() -> None:
     """Import every module that registers handlers (imported here, not at the top, to avoid import cycles)."""
+    import app.dispatch.jobs  # noqa: F401, PLC0415
     import app.riders.jobs  # noqa: F401, PLC0415
 
 

@@ -14,6 +14,7 @@ from app.auth.tokens import Principal
 from app.core.errors import ApiError, InvariantViolation
 from app.core.events import append_event
 from app.core.tx import must_affect_one
+from app.dispatch.service import enqueue_dispatch
 from app.orders.schemas import CreateOrderRequest, OrderOut
 from app.orders.state_machine import STATUSES, TIMESTAMP_COLUMN, OrderFacts, check_transition, is_party
 
@@ -202,7 +203,10 @@ async def change_status(
             "STATUS_CHANGED",
             {"from": order["status"], "to": to, "by_role": principal.role, "reason": reason},
         )
-        # Dispatch enqueue on READY is added with the job queue (Phase 2), in this same transaction.
+        if to == "READY":
+            # Same transaction as the status change: a READY order can never exist without its dispatch job.
+            await enqueue_dispatch(conn, order_id)
+
         updated = await load_order(conn, order_id)
         assert updated is not None
         return await to_out(conn, updated)

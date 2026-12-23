@@ -15,6 +15,11 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - Rider presence: POST /api/riders/:id/location (Postgres ONLINE + last_seen_at, Redis GEO via an
   out-of-order-safe Lua script); presence_sweep every 10 s marks riders OFFLINE after 60 s; worker entry
   point moved to `python -m app.jobs` (fixes handlers missing when run as a script)
+- Automatic dispatch (migration 0006_dispatch): READY enqueues a dispatch job in the same transaction;
+  the worker offers the order to the nearest eligible rider (Redis GEO candidates 3/5/8 km, eligibility
+  re-checked under the rider row lock), reserves one capacity slot, 30 s offer with a fenced timeout job
+  that expires it, releases the slot and re-dispatches; 120 s per-order cooldown; DB constraints forbid
+  two open/accepted offers per order and any late acceptance
 
 ## Next (23 Dec)
 - Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check
