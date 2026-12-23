@@ -23,22 +23,16 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - Rider offer actions: GET /api/riders/:id/offers (open offers with pickup/drop-off), accept (assigns the
   order: offer ACCEPTED, reserved -> active_load, orders.rider_id, RIDER_ASSIGNED), reject (extra endpoint,
   ADR-0010); capacity released on DELIVERED and CANCELLED; derived `dispatch` object on order JSON
+- Data audit (`app/audit`, GET /api/admin/audit, admin only): 8 checks on one REPEATABLE READ snapshot —
+  rider counters, capacity, assignment = accepted offer, one acceptance, no late acceptance, every open
+  offer has a timeout job, no stuck READY order, gap-free event log
 
 
-## Next (23 Dec)
-- Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check
-- Job queue (fenced leases), presence + positions, dispatch, accept/timeout, audit, race tests
+## Next
+- 23 Dec: Milestone E2 — real-process crash/recovery tests (kill -9), two workers over many orders, audit clean
+- 24 Dec: deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check; SSE tracking
 
 ## Open questions
 ADR-0005 organiser questions; deployment target (Oracle card availability).
 
 
-## ADR-0010 Rider offer actions and the reject endpoint
-The contract fixes `GET /api/riders/:id/offers` and `POST .../accept`; we add `POST .../reject` (adding a path
-keeps the contract). Accept and reject both lock order → offer → one rider and read the clock after the locks:
-they succeed only if the offer is PENDING and t < expires_at, otherwise 409 `OFFER_EXPIRED`. Repeating the same
-decision returns 200 (safe retries); the opposite decision returns 409 `OFFER_NOT_PENDING`. Reject frees the
-reserved slot and only enqueues a dispatch job (dispatch never runs in HTTP); the 120 s per-order cooldown stops
-the same rider being asked again at once. Capacity: offer +1 reserved; accept moves it to active_load;
-reject/expiry/cancel-while-offered release reserved; delivered or cancelled-after-assignment release active_load.
-Deferred: cancelling an offline rider's open offer early; until then it simply expires within 30 s.

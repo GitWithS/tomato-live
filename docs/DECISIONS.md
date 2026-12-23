@@ -51,3 +51,13 @@ reclamation (all of CPU, network, memory < 20 % over 7 days), terms changes.
 Fallback: Koyeb Free (single profile, worker in-process) + Neon Free + Upstash Free; cold starts accepted,
 no keep-awake pings. Required: idle quiet mode (Neon 100 CU-hours/month), Redis command budget (500K/month),
 pending-job recovery on start-up. No paid services or billing, ever.
+
+## ADR-0010 Rider offer actions and the reject endpoint
+The contract fixes `GET /api/riders/:id/offers` and `POST .../accept`; we add `POST .../reject` (adding a path
+keeps the contract). Accept and reject both lock order → offer → one rider and read the clock after the locks:
+they succeed only if the offer is PENDING and t < expires_at, otherwise 409 `OFFER_EXPIRED`. Repeating the same
+decision returns 200 (safe retries); the opposite decision returns 409 `OFFER_NOT_PENDING`. Reject frees the
+reserved slot and only enqueues a dispatch job (dispatch never runs in HTTP); the 120 s per-order cooldown stops
+the same rider being asked again at once. Capacity: offer +1 reserved; accept moves it to active_load;
+reject/expiry/cancel-while-offered release reserved; delivered or cancelled-after-assignment release active_load.
+Deferred: cancelling an offline rider's open offer early; until then it simply expires within 30 s.
