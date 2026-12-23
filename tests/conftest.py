@@ -1,22 +1,28 @@
 """Test fixtures. Tests use REAL Postgres and Redis (CLAUDE.md section 9)."""
 
+import asyncio
 import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator
 
+import asyncpg
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import Settings
 from app.main import create_app
 
-TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql+asyncpg://tomato:tomato@localhost:5432/tomato")
+# Tests get their OWN database: they TRUNCATE tables, and a running dev worker must never see test jobs.
+TEST_DATABASE_URL = os.getenv(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://tomato:tomato@localhost:5432/tomato_test"
+)
 TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")
 
 
@@ -32,9 +38,37 @@ def make_settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **base)  # type: ignore[call-arg]
 
 
+def ensure_test_database(url: str) -> None:
+    """Refuse to run against a non-test database, and create the test database if it is missing."""
+    target = make_url(url)
+    if "test" not in (target.database or ""):
+        pytest.exit(
+            f"Refusing to run tests against database {target.database!r}: its name must contain 'test'"
+        )
+
+    async def create() -> None:
+        conn = await asyncpg.connect(
+            user=target.username,
+            password=target.password,
+            host=target.host,
+            port=target.port or 5432,
+            database="postgres",
+        )
+        try:
+            if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", target.database):
+                await conn.execute(f'CREATE DATABASE "{target.database}"')
+        except asyncpg.DuplicateDatabaseError:
+            pass  # another test run created it a moment ago
+        finally:
+            await conn.close()
+
+    asyncio.run(create())
+
+
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database() -> None:
     """Bring the test database to the latest schema once per test run."""
+    ensure_test_database(TEST_DATABASE_URL)
     env = {**os.environ, "DATABASE_URL": TEST_DATABASE_URL}
     result = subprocess.run(  # noqa: S603 - fixed argv
         [sys.executable, "-m", "alembic", "upgrade", "head"],

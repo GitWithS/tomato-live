@@ -33,7 +33,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://tomato:tomato@localhost:5432/tomato
       REDIS_URL: redis://localhost:6379/0
-      TEST_DATABASE_URL: postgresql+asyncpg://tomato:tomato@localhost:5432/tomato
+      TEST_DATABASE_URL: postgresql+asyncpg://tomato:tomato@localhost:5432/tomato_test
       TEST_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v4
