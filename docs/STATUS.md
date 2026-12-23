@@ -26,10 +26,13 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - Data audit (`app/audit`, GET /api/admin/audit, admin only): 8 checks on one REPEATABLE READ snapshot —
   rider counters, capacity, assignment = accepted offer, one acceptance, no late acceptance, every open
   offer has a timeout job, no stuck READY order, gap-free event log
+- Crash/recovery tests with real worker processes (tests/test_recovery.py): kill -9 mid-job → a new worker
+  finishes it exactly once after the 5 s lease; crash with an open offer → the offer still expires and moves
+  to the next rider; two workers share 8 orders with accepts/rejects/deliveries/cancels → audit clean
 
 
 ## Next
-- 23 Dec: Milestone E2 — real-process crash/recovery tests (kill -9), two workers over many orders, audit clean
+- Load test (local only, real measurements) before any throughput claim; 50,000 orders/day NOT yet demonstrated
 - 24 Dec: deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check; SSE tracking
 
 ## Open questions
