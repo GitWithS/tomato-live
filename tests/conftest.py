@@ -17,7 +17,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import Settings
+from app.jobs.worker import JobContext
 from app.main import create_app
+from app.riders.presence import POSITIONS_KEY
 
 # Tests get their OWN database: they TRUNCATE tables, and a running dev worker must never see test jobs.
 TEST_DATABASE_URL = os.getenv(
@@ -110,3 +112,25 @@ async def redis_client() -> AsyncIterator[Redis]:
     await client.flushdb()
     yield client
     await client.aclose()
+
+
+# ---------- dispatch world: shared by test_dispatch.py and test_offers.py ----------
+
+DISPATCH_NEAR = {"lat": 12.9716, "lng": 77.5946}
+DISPATCH_SETTINGS = make_settings(eval_enabled=True)
+
+
+@pytest.fixture
+async def world(db, redis_client):
+    """One restaurant at DISPATCH_NEAR, one customer, five riders (capacity 1) with no position yet."""
+    async for c in client_for(create_app(DISPATCH_SETTINGS)):
+        body = {"riders": 5, "restaurants": 1, "customers": 1, "near": DISPATCH_NEAR, "rider_capacity": 1}
+        actors = (await c.post("/api/eval/actors", json=body)).json()
+        async with db.begin() as conn:
+            await conn.execute(
+                text("UPDATE restaurants SET lat = :lat, lng = :lng"),
+                {"lat": DISPATCH_NEAR["lat"], "lng": DISPATCH_NEAR["lng"]},
+            )
+        await redis_client.delete(POSITIONS_KEY)  # each test places its riders explicitly
+        ctx = JobContext(engine=db, redis=redis_client, settings=DISPATCH_SETTINGS)
+        yield c, actors, db, redis_client, ctx

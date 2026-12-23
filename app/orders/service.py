@@ -14,6 +14,7 @@ from app.auth.tokens import Principal
 from app.core.errors import ApiError, InvariantViolation
 from app.core.events import append_event
 from app.core.tx import must_affect_one
+from app.dispatch.offers import dispatch_summary, release_on_order_closed
 from app.dispatch.service import enqueue_dispatch
 from app.orders.schemas import CreateOrderRequest, OrderOut
 from app.orders.state_machine import STATUSES, TIMESTAMP_COLUMN, OrderFacts, check_transition, is_party
@@ -52,6 +53,7 @@ async def to_out(conn: AsyncConnection, order: dict[str, Any]) -> OrderOut:
         **{k: v for k, v in order.items() if k not in ("delivery_lat", "delivery_lng")},
         items=[dict(i) for i in items],
         delivery={"lat": order["delivery_lat"], "lng": order["delivery_lng"]},
+        dispatch=await dispatch_summary(conn, order),
     )
 
 
@@ -206,6 +208,9 @@ async def change_status(
         if to == "READY":
             # Same transaction as the status change: a READY order can never exist without its dispatch job.
             await enqueue_dispatch(conn, order_id)
+        elif to in ("CANCELLED", "DELIVERED"):
+            # Same transaction too: close any open offer and give the rider's capacity back.
+            await release_on_order_closed(conn, order, to)
 
         updated = await load_order(conn, order_id)
         assert updated is not None

@@ -1,7 +1,6 @@
 """Automatic dispatch on REAL Postgres and Redis: nearest eligible rider, capacity, timeouts, races."""
 
 import asyncio
-import uuid
 
 import pytest
 from redis.asyncio import Redis
@@ -9,105 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.dispatch.service import dispatch_order, enqueue_dispatch, expire_offer
-from app.jobs.worker import HANDLERS, JobContext, Worker, load_handlers
-from app.main import create_app
-from app.riders.presence import POSITIONS_KEY
-from tests.conftest import client_for, make_settings
-
-load_handlers()  # register dispatch_order, offer_timeout, presence_sweep
-
-NEAR = {"lat": 12.9716, "lng": 77.5946}
-SETTINGS = make_settings(eval_enabled=True)
-ITEMS = [{"name": "Idli", "qty": 2, "unit_price": 40.00}]
-
-
-def auth(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.fixture
-async def world(db, redis_client):
-    """One restaurant exactly at NEAR, one customer, five riders (capacity 1) with no position yet."""
-    async for c in client_for(create_app(SETTINGS)):
-        actors = (
-            await c.post(
-                "/api/eval/actors",
-                json={"riders": 5, "restaurants": 1, "customers": 1, "near": NEAR, "rider_capacity": 1},
-            )
-        ).json()
-        async with db.begin() as conn:
-            await conn.execute(
-                text("UPDATE restaurants SET lat = :lat, lng = :lng"),
-                {"lat": NEAR["lat"], "lng": NEAR["lng"]},
-            )
-        await redis_client.delete(POSITIONS_KEY)  # each test places its riders explicitly
-        ctx = JobContext(engine=db, redis=redis_client, settings=SETTINGS)
-        yield c, actors, db, redis_client, ctx
-
-
-async def place(redis: Redis, rider_id: str, metres_north: float) -> None:
-    await redis.geoadd(POSITIONS_KEY, [NEAR["lng"], NEAR["lat"] + metres_north / 111_320.0, rider_id])
-
-
-async def ready_order(c, actors, db) -> uuid.UUID:
-    """Create an order through the API, mark it paid, then the restaurant accepts it and marks it READY."""
-    customer, restaurant = actors["customers"][0], actors["restaurants"][0]
-    r = await c.post(
-        "/api/orders",
-        json={"restaurant_id": restaurant["id"], "items": ITEMS, "delivery": {"lat": 12.98, "lng": 77.60}},
-        headers={**auth(customer["token"]), "Idempotency-Key": str(uuid.uuid4())},
-    )
-    order_id = r.json()["id"]
-    async with db.begin() as conn:
-        await conn.execute(text("UPDATE orders SET payment_status = 'PAID' WHERE id = :id"), {"id": order_id})
-    for status in ("ACCEPTED", "READY"):
-        r = await c.post(
-            f"/api/orders/{order_id}/status", json={"status": status}, headers=auth(restaurant["token"])
-        )
-        assert r.status_code == 200, r.text
-    return uuid.UUID(order_id)
-
-
-async def run_jobs(ctx: JobContext) -> None:
-    """Run every job that is due right now (jobs scheduled for later are left alone)."""
-    worker = Worker(ctx, HANDLERS)
-    while await worker.run_once():
-        pass
-
-
-async def offers(db, order_id) -> list[dict]:
-    async with db.connect() as conn:
-        rows = await conn.execute(
-            text(
-                "SELECT id, rider_id::text, status, attempt, distance_m, created_at, expires_at "
-                "FROM dispatch_offers WHERE order_id = :id ORDER BY created_at"
-            ),
-            {"id": order_id},
-        )
-        return [dict(r) for r in rows.mappings()]
-
-
-async def rider(db, rider_id: str) -> dict:
-    async with db.connect() as conn:
-        row = await conn.execute(text("SELECT * FROM riders WHERE id = :id"), {"id": rider_id})
-        return dict(row.mappings().one())
-
-
-async def sql(db, statement: str, **params) -> None:
-    async with db.begin() as conn:
-        await conn.execute(text(statement), params)
-
-
-async def make_due(db, offer_id) -> None:
-    """Jump 31 s ahead for one offer: it has expired and its timeout job is due."""
-    await sql(
-        db,
-        "UPDATE dispatch_offers SET created_at = clock_timestamp() - interval '31 seconds', "
-        "expires_at = clock_timestamp() - interval '1 second' WHERE id = :id",
-        id=offer_id,
-    )
-    await sql(db, "UPDATE jobs SET run_at = clock_timestamp() WHERE kind = 'offer_timeout'")
-
+from tests.dispatch_support import make_due, offers, place, ready_order, rider, run_jobs, sql
 
 # ---------- READY creates the dispatch job ----------
 

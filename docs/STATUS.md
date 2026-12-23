@@ -20,6 +20,10 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
   re-checked under the rider row lock), reserves one capacity slot, 30 s offer with a fenced timeout job
   that expires it, releases the slot and re-dispatches; 120 s per-order cooldown; DB constraints forbid
   two open/accepted offers per order and any late acceptance
+- Rider offer actions: GET /api/riders/:id/offers (open offers with pickup/drop-off), accept (assigns the
+  order: offer ACCEPTED, reserved -> active_load, orders.rider_id, RIDER_ASSIGNED), reject (extra endpoint,
+  ADR-0010); capacity released on DELIVERED and CANCELLED; derived `dispatch` object on order JSON
+
 
 ## Next (23 Dec)
 - Deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check
@@ -27,3 +31,14 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 
 ## Open questions
 ADR-0005 organiser questions; deployment target (Oracle card availability).
+
+
+## ADR-0010 Rider offer actions and the reject endpoint
+The contract fixes `GET /api/riders/:id/offers` and `POST .../accept`; we add `POST .../reject` (adding a path
+keeps the contract). Accept and reject both lock order → offer → one rider and read the clock after the locks:
+they succeed only if the offer is PENDING and t < expires_at, otherwise 409 `OFFER_EXPIRED`. Repeating the same
+decision returns 200 (safe retries); the opposite decision returns 409 `OFFER_NOT_PENDING`. Reject frees the
+reserved slot and only enqueues a dispatch job (dispatch never runs in HTTP); the 120 s per-order cooldown stops
+the same rider being asked again at once. Capacity: offer +1 reserved; accept moves it to active_load;
+reject/expiry/cancel-while-offered release reserved; delivered or cancelled-after-assignment release active_load.
+Deferred: cancelling an offline rider's open offer early; until then it simply expires within 30 s.

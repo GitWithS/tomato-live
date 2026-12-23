@@ -56,6 +56,22 @@ class OrderItemOut(BaseModel):
     unit_price: Money
 
 
+class CurrentOfferOut(BaseModel):
+    offer_id: UUID
+    rider_id: UUID
+    expires_at: datetime
+
+
+class DispatchOut(BaseModel):
+    """Derived from dispatch_offers: NOT_STARTED, SEARCHING, OFFERED, ASSIGNED or CANCELLED."""
+
+    state: str
+    rider_id: UUID | None
+    assigned_at: datetime | None
+    attempts: int
+    current_offer: CurrentOfferOut | None
+
+
 class OrderOut(BaseModel):
     id: UUID
     status: str
@@ -70,3 +86,4 @@ class OrderOut(BaseModel):
     cancel_reason: str | None
     created_at: datetime
     updated_at: datetime
+    dispatch: DispatchOut | None = None
