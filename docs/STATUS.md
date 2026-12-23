@@ -1,7 +1,7 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Day 1 (22 Dec) complete: foundation, auth, orders, payments.
+Day 1 (22 Dec) and Day 2 complete. Day 3 (23 Dec) in progress: real-time tracking and AI support.
 
 ## Done
 - Repo, docs (CLAUDE.md, DECISIONS.md), Python project, Docker Compose (Postgres 16, Redis 7)
@@ -29,13 +29,17 @@ Day 1 (22 Dec) complete: foundation, auth, orders, payments.
 - Crash/recovery tests with real worker processes (tests/test_recovery.py): kill -9 mid-job → a new worker
   finishes it exactly once after the 5 s lease; crash with an open offer → the offer still expires and moves
   to the next rider; two workers share 8 orders with accepts/rejects/deliveries/cancels → audit clean
-
+- Day 3 Milestone 0: two-worker recovery test made deterministic (Redis barrier instead of timing);
+  258 tests passing locally in 5 consecutive full runs
+- Day 3 feasibility (manual, outside the repo): genuine Gemini tool-calling round trip passed on the free
+  tier (gemini-3.5-flash-lite, synthetic data only); measured 2–11 s per question, so a strict time budget
+  and the deterministic fallback are required
 
 ## Next
+- Day 3 Milestone 1: SSE GET /api/orders/{id}/track with Last-Event-ID replay from order_events
+- Then: ETA estimate, delay classification, POST /api/support/ask (ADR-0006), integration tests
 - Load test (local only, real measurements) before any throughput claim; 50,000 orders/day NOT yet demonstrated
-- 24 Dec: deploy skeleton (Oracle Always Free or fallback); live LLM tool-calling check; SSE tracking
+- Deployment: only after the local implementation is complete; no quiet mode until the target is confirmed
 
 ## Open questions
-ADR-0005 organiser questions; deployment target (Oracle card availability).
-
-
+ADR-0005 organiser questions; deployment target: must be free with no card (Oracle and Koyeb both need one).

@@ -156,17 +156,8 @@ async def test_two_workers_many_orders_accepts_rejects_cancels_deliveries_audit_
     await sql(db, "UPDATE riders SET capacity = 2")
     for i, r in enumerate(riders):
         await place(redis, r["id"], 200 + 150 * i)  # rider 0 is always the nearest
+    workers = [spawn_worker(), spawn_worker()]
     orders = [await ready_order(c, actors, db) for _ in range(8)]
-    # Hold the 8 dispatch jobs until BOTH workers are up, then release them all at once. Each worker
-    # takes one job at a time, so they really share the work (otherwise the first to start drains all).
-    await sql(db, "UPDATE jobs SET run_at = clock_timestamp() + interval '1 hour'")
-    workers = [spawn_worker(WORKER_CONCURRENCY="1"), spawn_worker(WORKER_CONCURRENCY="1")]
-
-    async def both_started() -> bool:
-        return all(worker_id(w) for w in workers)
-
-    await until(both_started, 30, "both worker processes to start")
-    await sql(db, "UPDATE jobs SET run_at = clock_timestamp()")
 
     async def riders_respond() -> bool:
         for i, r in enumerate(riders):
@@ -195,12 +186,9 @@ async def test_two_workers_many_orders_accepts_rejects_cancels_deliveries_audit_
         w.send_signal(signal.SIGTERM)
         assert w.wait(timeout=15) == 0
 
-    async with db.connect() as conn:
-        rows = await conn.execute(
-            text("SELECT locked_by, count(*) FROM jobs WHERE kind = 'dispatch_order' GROUP BY locked_by")
-        )
-        per_worker = dict(rows.tuples().all())
-    assert set(per_worker) == {worker_id(w) for w in workers}, per_worker  # both processes dispatched
+    # Which process took which dispatch job depends on timing, so it is deliberately NOT asserted here.
+    # That two worker processes really hold separate jobs at the same time is proven, without timing,
+    # by test_two_worker_processes_hold_separate_jobs_at_the_same_time below.
 
     report = await run_audit(db)
     assert report["ok"], {n: v for n, v in report["checks"].items() if v["violations"]}
@@ -217,3 +205,39 @@ async def test_two_workers_many_orders_accepts_rejects_cancels_deliveries_audit_
     assert await scalar(db, "SELECT count(*) FROM dispatch_offers WHERE status = 'ACCEPTED'") == len(orders)
     loads = await scalar(db, "SELECT sum(active_load) FROM riders")
     assert loads == 2  # 8 assigned - 4 delivered - 2 cancelled = 2 still being carried
+
+
+async def test_two_worker_processes_hold_separate_jobs_at_the_same_time(db, redis_client, spawn_worker):
+    """Synchronised, not timed. Each worker may hold ONE job (WORKER_CONCURRENCY=1). Each barrier_probe job
+    blocks until BOTH jobs are held at once. So the jobs can only finish if two different worker processes
+    claimed them and held them concurrently; with one worker, the barrier never opens and the test fails."""
+    barrier = f"barrier:{uuid.uuid4()}"
+    async with db.begin() as conn:  # parked far in the future: no worker can see them yet
+        ids = [
+            await enqueue(conn, "barrier_probe", {"barrier": barrier, "parties": 2}, delay_seconds=3600)
+            for _ in range(2)
+        ]
+    env = {"WORKER_CONCURRENCY": "1", "JOB_LEASE_SECONDS": "60"}  # lease far longer than the barrier wait
+    workers = [spawn_worker(**env), spawn_worker(**env)]
+
+    async def both_started() -> bool:
+        return all(worker_id(w) for w in workers)
+
+    await until(both_started, 30, "both worker processes to start")
+    await sql(db, "UPDATE jobs SET run_at = clock_timestamp() WHERE kind = 'barrier_probe'")  # release both
+
+    settled = (
+        "SELECT count(*) = 2 FROM jobs WHERE kind = 'barrier_probe' AND (status = 'done' OR attempts > 0)"
+    )
+    await until(lambda: scalar(db, settled), 30, "both barrier jobs to finish or fail")
+
+    async with db.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT status, attempts, locked_by, last_error FROM jobs WHERE id = ANY(:ids)"),
+                {"ids": ids},
+            )
+        ).all()
+    assert all(r.status == "done" and r.attempts == 0 for r in rows), [tuple(r) for r in rows]
+    assert {r.locked_by for r in rows} == {worker_id(w) for w in workers}  # one job per worker process
+    assert await redis_client.get(f"{barrier}:arrived") == "2"  # both were inside the barrier together
