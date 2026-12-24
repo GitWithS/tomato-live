@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     job_lease_seconds: float = Field(default=30.0, ge=5, le=600)
     presence_sweep_seconds: int = Field(default=10, ge=1, le=60)
 
+    # Live order tracking over SSE (app/tracking, ADR-0011)
+    tracking_listen_enabled: bool = True  # LISTEN for wake-ups; off = safety polling only
+    tracking_max_streams: int = Field(default=500, ge=1, le=10_000)  # per API process
+    tracking_max_stream_seconds: float = Field(default=1800.0, gt=0, le=24 * 3600)
+    tracking_heartbeat_seconds: float = Field(default=15.0, gt=0, le=120)
+    tracking_poll_seconds: float = Field(default=5.0, gt=0, le=120)  # ONE shared safety poll per process
+    tracking_send_timeout_seconds: float = Field(default=30.0, gt=0, le=600)  # slow-client cut-off
+
     @field_validator("database_url")
     @classmethod
     def normalise_database_url(cls, v: str) -> str:

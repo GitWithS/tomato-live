@@ -61,3 +61,32 @@ reserved slot and only enqueues a dispatch job (dispatch never runs in HTTP); th
 the same rider being asked again at once. Capacity: offer +1 reserved; accept moves it to active_load;
 reject/expiry/cancel-while-offered release reserved; delivered or cancelled-after-assignment release active_load.
 Deferred: cancelling an offline rider's open offer early; until then it simply expires within 30 s.
+
+## ADR-0011 Live order tracking over SSE
+`GET /api/orders/{id}/track` streams an order's events as Server-Sent Events. Postgres is the only source of
+event data: the stream reads `order_events` by cursor (`seq > after`) and sends each event with `id: <seq>`, so a
+client resumes with `Last-Event-ID` (no header = full history; a non-numeric id = 400 `INVALID_LAST_EVENT_ID`).
+Wake-ups: `append_event` also runs `pg_notify('order_events', <order_id>)` in the same transaction, so Postgres
+delivers it only if the transaction commits; it carries the order id and nothing else. Each API process keeps
+ONE dedicated asyncpg LISTEN connection (not from the pool) and wakes the matching streams; if it drops, it
+reconnects with backoff and wakes every stream to re-read. Redis is not used. ONE shared safety poll per process
+runs every 5 s whether or not the listener works: a single batched query reads `orders.event_seq` for every
+tracked order and wakes only streams whose cursor is behind, so a lost notification delays an update by at most
+5 s and the poll costs one query per interval, not one per stream. Streams never poll on their own.
+Races: a stream subscribes before its first read and clears its wake-up flag before every read. Status, newest
+seq and the next events are read in one statement; `event: end` is sent only when the order is DELIVERED or
+CANCELLED and every event up to `orders.event_seq` has been sent, so a reconnect to a finished order gets the
+missing events (if any) and then `end` at once. The maximum duration is checked before every read, every event
+and every wait, so a continuous backlog cannot keep a stream open past it.
+Resources: no pooled connection is held while waiting; 15 s heartbeat comments; 500 streams per process
+(503 `TOO_MANY_STREAMS` + Retry-After); 30 min maximum stream (the client reconnects with Last-Event-ID); sends
+are backpressured and a client that does not read for 30 s is disconnected; SIGTERM/SIGINT end every stream at
+once (uvicorn otherwise waits forever for open responses before shutting down).
+Access: the same rule as `GET /api/orders/{id}` (404 if not a party), re-checked on every read; a caller who
+stops being a party is disconnected (cannot happen today: `orders.rider_id` is only set once). Bearer header only, never a token in the
+URL; the browser's native EventSource cannot set that header, so browser clients read the stream with fetch().
+Privacy: admins get stored payloads unchanged; everyone else gets an allow-listed view (app/tracking/privacy.py)
+that hides other riders' ids, distances and all free-text reasons; unknown event types get an empty payload.
+Costs: NOTIFY serialises committing transactions that sent one (negligible at our volume); a hosted Postgres
+must allow a direct (non-pooled) connection for LISTEN. Known limit: a stream is not cut when its JWT expires
+(at most 30 min later the reconnect is refused). Deferred: rider live location (Milestone 1b).

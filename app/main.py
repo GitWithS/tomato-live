@@ -18,6 +18,8 @@ from app.health.router import router as health_router
 from app.orders.router import router as orders_router
 from app.payments.router import router as payments_router
 from app.riders.router import router as riders_router
+from app.tracking.hub import TrackingHub, asyncpg_dsn
+from app.tracking.router import router as tracking_router
 
 DESCRIPTION = """
 **Correct by construction. Intelligent by design. Proven under load.**
@@ -35,9 +37,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.engine = create_engine(settings)
         app.state.redis = create_redis(settings)
+        app.state.tracking = TrackingHub(
+            asyncpg_dsn(settings.database_url),
+            app.state.engine,
+            listen=settings.tracking_listen_enabled,
+            poll_seconds=settings.tracking_poll_seconds,
+            max_streams=settings.tracking_max_streams,
+        )
+        await app.state.tracking.start()
         try:
             yield
         finally:
+            await app.state.tracking.stop()
             await app.state.redis.aclose()
             await app.state.engine.dispose()
 
@@ -60,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(payments_router)
     app.include_router(riders_router)
     app.include_router(audit_router)
+    app.include_router(tracking_router)
     return app
 
 

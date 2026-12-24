@@ -34,9 +34,13 @@ Day 1 (22 Dec) and Day 2 complete. Day 3 (23 Dec) in progress: real-time trackin
 - Day 3 feasibility (manual, outside the repo): genuine Gemini tool-calling round trip passed on the free
   tier (gemini-3.5-flash-lite, synthetic data only); measured 2–11 s per question, so a strict time budget
   and the deterministic fallback are required
+- Day 3 Milestone 1: live order tracking — GET /api/orders/{id}/track (SSE) with Last-Event-ID replay from
+  order_events; Postgres NOTIFY wake-ups plus one shared 5 s safety poll per process; role-filtered payloads;
+  stream cap, heartbeat, 30 min limit, slow-client cut-off, clean SIGTERM (ADR-0011); 289 tests passing
+  locally in 5 consecutive full runs
 
 ## Next
-- Day 3 Milestone 1: SSE GET /api/orders/{id}/track with Last-Event-ID replay from order_events
+- Day 3 Milestone 1b: rider live location on the tracking stream (from Redis, not replayable)
 - Then: ETA estimate, delay classification, POST /api/support/ask (ADR-0006), integration tests
 - Load test (local only, real measurements) before any throughput claim; 50,000 orders/day NOT yet demonstrated
 - Deployment: only after the local implementation is complete; no quiet mode until the target is confirmed
