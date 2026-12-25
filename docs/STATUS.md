@@ -1,8 +1,9 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Day 1 and Day 2 complete. Day 3 in progress: tracking done (Milestone 1), AI support Milestone 4a done.
-Deployed on Azure (see Deployment); local implementation continues milestone by milestone.
+Day 1 and Day 2 complete. Day 3 in progress: tracking done (Milestone 1), AI support Milestones 4a and 4b
+done and deployed (see Deployment); local implementation continues milestone by milestone.
+
 
 ## Done
 - Repo, docs (CLAUDE.md, DECISIONS.md), Python project, Docker Compose (Postgres 16, Redis 7)
@@ -44,13 +45,28 @@ Deployed on Azure (see Deployment); local implementation continues milestone by 
   order-bound tools; ADR-0011 privacy (no other riders' ids or free text for non-admins); templates with
   preconditions, every fact traceable to returned evidence; ETA and delay cause reported as unavailable,
   never guessed; 336 tests passing locally in 5 consecutive full runs
+- Day 3 Milestone 4b: Gemini tool calling for POST /api/support/ask (ADR-0013) — gemini-3.5-flash-lite via
+  the OpenAI-compatible endpoint calls the order-bound tools and chooses server-written templates; the
+  server validates every choice (strict tool protocol, preconditions, exact evidence declaration) and
+  renders the answer itself; ETA and delay-cause statements are added by the server only; any failure
+  falls back to the 4a answer with a reason. Process-local budget 14/min and 450/day (day from 08:00 UTC),
+  reserved before sending; 429 cooldown 60 s doubling to 900 s, no retry; one 8 s deadline; logs carry
+  outcomes only. Off unless GEMINI_API_KEY is set. 414 tests passing locally in 5 consecutive full runs.
+  Live check (synthetic data): locally 4 of 5 questions answered by Gemini, the fifth fell back safely;
+  in production `source: llm` with the correct answer
 
 ## Next
-- Milestone 4b: Gemini tool calling (gemini-3.5-flash-lite, free tier) choosing templates; strict time
-  budget; deterministic fallback; mocked-LLM tests and one manual live test
-- Then: ETA estimate (with rider position), delay classification, Milestone 4c (ETA/delay support tools)
-- Integration tests; load test (local, real measurements) before any throughput claim — 50,000
-  orders/day NOT yet demonstrated; README and final submission check
+- Rider live location and ETA estimate (with rider position); then delay classification; then
+  Milestone 4c (ETA/delay support tools)
+- Integration and concurrency tests; load test (local, real measurements) before any throughput claim —
+  50,000 orders/day NOT yet demonstrated; README and final submission check
+
+## Known limitations
+- Support (4b): an off-topic question may fall back to the 4a answer (seen once live: the model declared
+  evidence it was not given; the choice was rejected and the correct out-of-scope reply was given)
+- Support (4b): the call budget is per process and restarts at zero when the app restarts; Google's own
+  free-tier limits remain the outer bound
+- Privacy: GET /api/orders/{id} shows `dispatch.current_offer.rider_id` to customers (flagged, not fixed)
 
 ## Open questions
 ADR-0005 organiser questions; deployment target: must be free with no card (Oracle and Koyeb both need one).
@@ -58,7 +74,9 @@ ADR-0005 organiser questions; deployment target: must be free with no card (Orac
 ## Deployment
 - Azure for Students VM (Standard_B2als_v2, India South Central), Docker Compose: api, worker,
   postgres (named volume tomato-live_pgdata), redis, caddy (HTTPS). Only ports 22/80/443 are open.
-- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: a2301d2)
+- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: 68a9f3e, 4b)
+- GEMINI_API_KEY lives only in the server's .env (mode 600), entered with `read -s`; rollback image
+  `tomato-live-app:previous` (4a) and backup tomato-20261225-173459.sql.gz kept from the 4b deploy
 - Redeploy only after local tests and green CI, with the redeploy-only sequence (pins the tested commit;
   backup before migrate; migration failure leaves the running version untouched). Never edit the
   generated compose.yml/Dockerfile/Caddyfile on the server; secrets live only in the server's .env.
