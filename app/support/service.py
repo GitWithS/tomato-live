@@ -8,7 +8,13 @@
    rendered (unexpected data), STATUS_GENERIC is used. Nothing is ever guessed.
 6. The response carries exactly the evidence the answer rests on, plus what was unavailable.
 
-Logged: intent, templates, source, tools and latency - never the question text.
+With a Gemini planner (Milestone 4b, ADR-0013) step 4 is the model's choice: every template must render
+with its precondition AND rest only on evidence the model was given by tools it called; the server adds the
+ETA / delay-cause "unavailable" sentences the question asks for. Any failure -> the deterministic answer
+with the fallback reason. `tools_called` lists the data tools the model requested when source is "llm",
+and the three tools the server ran otherwise.
+
+Logged: intent, templates, source, fallback reason, tools and latency - never the question text.
 """
 
 import time
@@ -20,9 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.tokens import Principal
 from app.support.context import bound_order
+from app.support.intents import classify
+from app.support.llm import GeminiPlanner
 from app.support.planner import DeterministicPlanner, Plan, Planner, deterministic_plan
 from app.support.schemas import AskResponse, EvidenceOut
-from app.support.templates import TemplateError, render, with_sources
+from app.support.templates import TERMINAL, TemplateError, render, value, with_sources
 from app.support.tools import TOOLS, Evidence
 from app.support.visibility import visible_evidence
 
@@ -41,6 +49,39 @@ def _render_plan(plan: Plan, facts: dict[str, Evidence]) -> tuple[str, list[str]
     return " ".join(sentences), used
 
 
+def _with_unavailable(plan: Plan, question: str, facts: dict[str, Evidence]) -> Plan:
+    """Add what the question asks for but cannot be answered yet - never silently dropped (4a rule)."""
+    c = classify(question)
+    parts = list(plan.template_ids)
+    if c.asks_delay_cause and "DELAY_CAUSE_UNAVAILABLE" not in parts:
+        parts.append("DELAY_CAUSE_UNAVAILABLE")
+    if c.asks_eta and value(facts, "order.status") not in TERMINAL and "ETA_UNAVAILABLE" not in parts:
+        parts.append("ETA_UNAVAILABLE")
+    return Plan(plan.intent, tuple(parts))
+
+
+def _render_model_plan(
+    chosen: Plan,
+    question: str,
+    facts: dict[str, Evidence],
+    given: frozenset[str],
+    declared: frozenset[str],
+) -> tuple[Plan, str, list[str]]:
+    """Render the model's choice. Every template IT chose must rest only on evidence it was given, and its
+    declared evidence_ids must be EXACTLY the evidence those templates rest on: none missing, none extra."""
+    required: set[str] = set()
+    for template_id in chosen.template_ids:
+        _, ids = render(template_id, facts)  # precondition re-checked here
+        if not set(ids) <= given:
+            raise TemplateError(f"{template_id}: rests on evidence the model was not given")
+        required.update(ids)
+    if declared != required:
+        raise TemplateError("declared evidence_ids do not match the chosen templates")
+    plan = _with_unavailable(chosen, question, facts)
+    answer, used = _render_plan(plan, facts)
+    return plan, answer, used
+
+
 def _json_value(v: Any) -> Any:
     return v.isoformat() if hasattr(v, "isoformat") else v
 
@@ -51,27 +92,49 @@ async def answer_question(
     question: str,
     principal: Principal,
     planner: Planner | None = None,
+    llm: GeminiPlanner | None = None,
 ) -> AskResponse:
     started = time.monotonic()
-    planner = planner or DeterministicPlanner()
     async with bound_order(engine, order_id, principal) as bound:
-        evidence: list[Evidence] = []
-        for tool in TOOLS.values():
-            evidence.extend(await tool(bound))
-    facts = visible_evidence(evidence, principal.role)
+        by_tool = {name: await tool(bound) for name, tool in TOOLS.items()}
+    # The connection is released here: nothing below (including Gemini) holds it.
+    facts = visible_evidence([e for items in by_tool.values() for e in items], principal.role)
 
-    plan = await planner.plan(question, facts)
-    try:
-        answer, used = _render_plan(plan, facts)
-    except TemplateError as exc:
-        log.warning("support_plan_rejected", order_id=str(order_id), error=str(exc))
-        plan = deterministic_plan(question, facts)
+    source, fallback_reason, tools_called = "deterministic", "llm_disabled", list(TOOLS)
+    model_answer: tuple[Plan, str, list[str]] | None = None
+    if llm is not None and planner is None:
+        tool_facts = {name: visible_evidence(items, principal.role) for name, items in by_tool.items()}
+        try:  # nothing on the model path may break the deterministic answer
+            outcome = await llm.plan(question, tool_facts)
+            fallback_reason = outcome.reason or "invalid_model_output"
+            if outcome.plan is not None:
+                try:
+                    model_answer = _render_model_plan(
+                        outcome.plan, question, facts, outcome.given_ids, outcome.declared_evidence
+                    )
+                    source, fallback_reason, tools_called = "llm", None, outcome.tools_called
+                except TemplateError as exc:  # our own fixed messages, never model or provider content
+                    log.info("support_llm_choice_rejected", order_id=str(order_id), error=str(exc))
+        except Exception as exc:  # not BaseException: task cancellation still propagates
+            model_answer, fallback_reason = None, "internal_error"
+            source, tools_called = "deterministic", list(TOOLS)
+            log.warning("support_llm_failed", order_id=str(order_id), error_type=type(exc).__name__)
+
+    if model_answer is not None:
+        plan, answer, used = model_answer
+    else:
+        plan = await (planner or DeterministicPlanner()).plan(question, facts)
         try:
             answer, used = _render_plan(plan, facts)
-        except TemplateError as inner:  # unexpected data: the one sentence that is always true
-            log.warning("support_state_unrenderable", order_id=str(order_id), error=str(inner))
-            plan = Plan(plan.intent, ("STATUS_GENERIC",))
-            answer, used = _render_plan(plan, facts)
+        except TemplateError as exc:
+            log.warning("support_plan_rejected", order_id=str(order_id), error=str(exc))
+            plan = deterministic_plan(question, facts)
+            try:
+                answer, used = _render_plan(plan, facts)
+            except TemplateError as inner:  # unexpected data: the one sentence that is always true
+                log.warning("support_state_unrenderable", order_id=str(order_id), error=str(inner))
+                plan = Plan(plan.intent, ("STATUS_GENERIC",))
+                answer, used = _render_plan(plan, facts)
 
     ids = with_sources(used, facts)
     unavailable = [UNAVAILABLE_BY_TEMPLATE[t] for t in plan.template_ids if t in UNAVAILABLE_BY_TEMPLATE]
@@ -91,10 +154,10 @@ async def answer_question(
             )
             for i in ids
         ],
-        tools_called=list(TOOLS),
+        tools_called=tools_called,
         unavailable=unavailable,
-        source="deterministic",
-        fallback_reason="llm_disabled",
+        source=source,
+        fallback_reason=fallback_reason,
     )
     log.info(
         "support_answered",
@@ -103,6 +166,7 @@ async def answer_question(
         intent=response.intent,
         templates=response.template_ids,
         source=response.source,
+        fallback_reason=response.fallback_reason,
         tools=response.tools_called,
         ms=round((time.monotonic() - started) * 1000, 1),
     )

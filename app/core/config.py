@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 INSECURE_DEV_SECRET = "dev-only-change-me"  # noqa: S105 - placeholder, rejected in production
@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     tracking_heartbeat_seconds: float = Field(default=15.0, gt=0, le=120)
     tracking_poll_seconds: float = Field(default=5.0, gt=0, le=120)  # ONE shared safety poll per process
     tracking_send_timeout_seconds: float = Field(default=30.0, gt=0, le=600)  # slow-client cut-off
+
+    # Support answers via Gemini tool calling (app/support/llm.py, ADR-0013). No key = deterministic only.
+    gemini_api_key: SecretStr | None = None
+    support_llm_model: str = "gemini-3.5-flash-lite"  # explicit: the model list includes unusable models
+    support_llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    support_llm_timeout_seconds: float = Field(default=8.0, gt=0, le=30)  # whole Gemini conversation
+    support_llm_calls_per_minute: int = Field(default=14, ge=1)  # per process, our own safeguard
+    support_llm_calls_per_day: int = Field(default=450, ge=1)  # per process and app quota day (08:00 UTC)
+    support_llm_quota_cooldown_seconds: float = Field(default=60.0, gt=0, le=900)  # first cooldown after 429
 
     @field_validator("database_url")
     @classmethod

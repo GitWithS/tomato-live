@@ -108,3 +108,32 @@ answer rests on. ETA and delay causes are not available yet: they are never gues
 per question, which of `eta` / `delay_cause` it asked for (no `eta` once an order is delivered or cancelled).
 Intent rules are English keywords in a fixed priority ("why" alone decides nothing). The question is never
 echoed, stored or logged. No new dependency, migration, environment variable or Redis use.
+
+## ADR-0013 Gemini tool calling for support answers, with safeguards
+With `GEMINI_API_KEY` set, `POST /api/support/ask` asks Gemini (`gemini-3.5-flash-lite`, OpenAI-compatible
+API, `httpx` as a runtime dependency) to choose the answer; without it, or on ANY failure, the ADR-0012
+deterministic answer is returned with `fallback_reason` (`llm_disabled`, `timeout`, `quota`, `rate_limited`,
+`budget_exhausted`, `provider_error`, `no_tool_call`, `invalid_model_output`, `internal_error` for any
+unexpected exception on the model path - logged by exception type only; cancellation is not caught). No Groq.
+Protocol: the 4a snapshot runs first and its connection is released before any model call. Gemini gets the
+question, a fixed instruction with the template catalogue, three data tools WITHOUT parameters (bound to the
+order) and `choose_answer(intent, template_ids, evidence_ids)`. A data tool returns that tool's facts after
+the ADR-0011/0012 privacy filter. Rejected: `choose_answer` before any data tool returned, mixed with data
+calls or repeated; unknown tools; any data-tool arguments; malformed or extra fields; unknown intents or
+templates; evidence the model was not given; a chosen template resting on evidence from a tool it did not
+call; a failed precondition; more than 3 calls; wrong types (checked before any membership test);
+`ETA_UNAVAILABLE` / `DELAY_CAUSE_UNAVAILABLE` (server-only: not in the model's catalogue, added only by the
+question rules); `evidence_ids` not EXACTLY the evidence the chosen templates rest on (none missing, none
+extra - the catalogue shows each template's evidence ids). The assistant message is sent back exactly as received
+(all provider fields, e.g. thought signatures). The server adds the ETA / delay-cause unavailable sentences
+the question asks for. `source: "llm"` only after a genuine round trip; `tools_called` then lists the data
+tools the model requested (never `choose_answer`).
+Safeguards, per process: every request is reserved before sending under an asyncio.Lock against 14 calls per
+minute (60 s window, monotonic clock) and 450 per day (our application quota day from 08:00 UTC, wall clock;
+not Google's own reset). A question starts only with 2 calls left; a refused reservation sends nothing.
+These are our own limits: they reset on restart, are not shared between processes, and do not guarantee
+staying within Google's quota. A 429 is never retried: deterministic answer plus a cooldown (60 s, doubling
+per consecutive 429 up to 900 s, reset by a success) that does not assume a daily quota has recovered. One
+8 s deadline (monotonic) covers the whole conversation; each request gets only the time left and the
+in-flight request is cancelled at the deadline. Never logged: the question, tool results, request/response
+bodies, the key. The free tier may use submitted content: synthetic competition data only.

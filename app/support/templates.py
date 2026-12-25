@@ -84,7 +84,12 @@ TEMPLATES: dict[str, Template] = {
         Template(
             "ASSIGNED_AWAITING_PICKUP",
             "A rider accepted your order at {assigned_at}; it is waiting at the restaurant to be picked up.",
-            lambda f: value(f, "order.status") == "READY" and value(f, "dispatch.state") == "ASSIGNED",
+            # dispatch.rider_id is asserted (uses), so it must be present - as in RIDER_ASSIGNED.
+            lambda f: (
+                value(f, "order.status") == "READY"
+                and value(f, "dispatch.state") == "ASSIGNED"
+                and "dispatch.rider_id" in f
+            ),
             {"assigned_at": "dispatch.assigned_at"},
             uses=("order.status", "dispatch.state", "dispatch.rider_id"),
         ),

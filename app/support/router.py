@@ -23,6 +23,13 @@ async def ask(
     Every tool reads only `order_id`, in one read-only snapshot. The server writes the whole answer from
     evidence; `evidence` lists every fact the answer rests on. `unavailable` names what the question asked
     for that cannot be answered yet (an ETA, a delay cause) - these are never guessed. The question itself is
-    neither echoed nor stored. This version answers deterministically (`source: deterministic`).
+    neither echoed nor stored. With GEMINI_API_KEY set, Gemini chooses the templates after genuinely calling
+    the tools (`source: llm`); otherwise, or on any failure, the answer is deterministic (`fallback_reason`).
     """
-    return await answer_question(request.app.state.engine, body.order_id, body.question, principal)
+    return await answer_question(
+        request.app.state.engine,
+        body.order_id,
+        body.question,
+        principal,
+        llm=request.app.state.support_llm,
+    )

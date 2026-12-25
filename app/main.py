@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 
 from app.audit.router import router as audit_router
@@ -18,6 +19,7 @@ from app.health.router import router as health_router
 from app.orders.router import router as orders_router
 from app.payments.router import router as payments_router
 from app.riders.router import router as riders_router
+from app.support.llm import CallBudget, GeminiPlanner
 from app.support.router import router as support_router
 from app.tracking.hub import TrackingHub, asyncpg_dsn
 from app.tracking.router import router as tracking_router
@@ -46,9 +48,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_streams=settings.tracking_max_streams,
         )
         await app.state.tracking.start()
+        # Gemini for support answers only when a key is configured (ADR-0013); otherwise 4a answers.
+        llm_http: httpx.AsyncClient | None = None
+        app.state.support_llm = None
+        if settings.gemini_api_key is not None and settings.gemini_api_key.get_secret_value():
+            llm_http = httpx.AsyncClient()
+            budget = CallBudget(
+                settings.support_llm_calls_per_minute,
+                settings.support_llm_calls_per_day,
+                settings.support_llm_quota_cooldown_seconds,
+            )
+            app.state.support_llm = GeminiPlanner(llm_http, settings, budget)
         try:
             yield
         finally:
+            if llm_http is not None:
+                await llm_http.aclose()
             await app.state.tracking.stop()
             await app.state.redis.aclose()
             await app.state.engine.dispose()
