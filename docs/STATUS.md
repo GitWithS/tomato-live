@@ -1,7 +1,8 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Day 1 (22 Dec) and Day 2 complete. Day 3 (23 Dec) in progress: real-time tracking and AI support.
+Day 1 and Day 2 complete. Day 3 in progress: tracking done (Milestone 1), AI support Milestone 4a done.
+Deployed on Azure (see Deployment); local implementation continues milestone by milestone.
 
 ## Done
 - Repo, docs (CLAUDE.md, DECISIONS.md), Python project, Docker Compose (Postgres 16, Redis 7)
@@ -38,12 +39,27 @@ Day 1 (22 Dec) and Day 2 complete. Day 3 (23 Dec) in progress: real-time trackin
   order_events; Postgres NOTIFY wake-ups plus one shared 5 s safety poll per process; role-filtered payloads;
   stream cap, heartbeat, 30 min limit, slow-client cut-off, clean SIGTERM (ADR-0011); 289 tests passing
   locally in 5 consecutive full runs
+- Day 3 Milestone 4a: POST /api/support/ask — deterministic, database-grounded answers about one order
+  (ADR-0012): one read-only REPEATABLE READ snapshot with the order-access check inside it; three
+  order-bound tools; ADR-0011 privacy (no other riders' ids or free text for non-admins); templates with
+  preconditions, every fact traceable to returned evidence; ETA and delay cause reported as unavailable,
+  never guessed; 336 tests passing locally in 5 consecutive full runs
 
 ## Next
-- Day 3 Milestone 1b: rider live location on the tracking stream (from Redis, not replayable)
-- Then: ETA estimate, delay classification, POST /api/support/ask (ADR-0006), integration tests
-- Load test (local only, real measurements) before any throughput claim; 50,000 orders/day NOT yet demonstrated
-- Deployment: only after the local implementation is complete; no quiet mode until the target is confirmed
+- Milestone 4b: Gemini tool calling (gemini-3.5-flash-lite, free tier) choosing templates; strict time
+  budget; deterministic fallback; mocked-LLM tests and one manual live test
+- Then: ETA estimate (with rider position), delay classification, Milestone 4c (ETA/delay support tools)
+- Integration tests; load test (local, real measurements) before any throughput claim — 50,000
+  orders/day NOT yet demonstrated; README and final submission check
 
 ## Open questions
 ADR-0005 organiser questions; deployment target: must be free with no card (Oracle and Koyeb both need one).
+
+## Deployment
+- Azure for Students VM (Standard_B2als_v2, India South Central), Docker Compose: api, worker,
+  postgres (named volume tomato-live_pgdata), redis, caddy (HTTPS). Only ports 22/80/443 are open.
+- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: a2301d2)
+- Redeploy only after local tests and green CI, with the redeploy-only sequence (pins the tested commit;
+  backup before migrate; migration failure leaves the running version untouched). Never edit the
+  generated compose.yml/Dockerfile/Caddyfile on the server; secrets live only in the server's .env.
+- Must stay up until 31 Jan 2027; credit forecast to be checked in Azure Cost Management.

@@ -18,6 +18,7 @@ from app.health.router import router as health_router
 from app.orders.router import router as orders_router
 from app.payments.router import router as payments_router
 from app.riders.router import router as riders_router
+from app.support.router import router as support_router
 from app.tracking.hub import TrackingHub, asyncpg_dsn
 from app.tracking.router import router as tracking_router
 
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(riders_router)
     app.include_router(audit_router)
     app.include_router(tracking_router)
+    app.include_router(support_router)
     return app
 
 

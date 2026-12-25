@@ -90,3 +90,21 @@ that hides other riders' ids, distances and all free-text reasons; unknown event
 Costs: NOTIFY serialises committing transactions that sent one (negligible at our volume); a hosted Postgres
 must allow a direct (non-pooled) connection for LISTEN. Known limit: a stream is not cut when its JWT expires
 (at most 30 min later the reconnect is refused). Deferred: rider live location (Milestone 1b).
+
+## ADR-0012 Support answers: one bound order, evidence-traceable templates, explicit unavailability
+`POST /api/support/ask {order_id, question}` answers about exactly ONE order. `order_id` is mandatory and binds
+every tool: `bound_order()` opens one genuinely read-only `REPEATABLE READ` transaction, loads the order and
+applies the same party rule as `GET /api/orders/{id}` (customer, its restaurant, assigned rider, admin; else 404)
+inside it, and returns a `BoundOrder`. Tools accept only a `BoundOrder` (no order-id parameter), so they cannot
+read another order and all facts come from one snapshot; durations use the transaction's `now()` (`db.now`).
+Each fact is an evidence item `{id, value, display, source, derived_from}` marked public or admin-only.
+Visibility follows ADR-0011: non-admins never get other riders' ids, offer distances or ids, `cancel_reason` or
+rejection reasons (admin-only items are dropped before planning); the public per-offer view goes through
+`app/tracking/privacy.py`. A planner (deterministic in 4a, Gemini in 4b per ADR-0006) chooses only an intent and
+template ids; the server renders. Templates are fixed text WITHOUT digits plus slots bound to evidence, with a
+precondition on the facts; rendering fails rather than state anything the facts contradict, and a failed plan
+falls back to the deterministic one (then to `STATUS_GENERIC`). The response returns exactly the evidence the
+answer rests on. ETA and delay causes are not available yet: they are never guessed, and `unavailable` lists,
+per question, which of `eta` / `delay_cause` it asked for (no `eta` once an order is delivered or cancelled).
+Intent rules are English keywords in a fixed priority ("why" alone decides nothing). The question is never
+echoed, stored or logged. No new dependency, migration, environment variable or Redis use.
