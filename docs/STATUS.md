@@ -1,8 +1,9 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Day 1 and Day 2 complete. Day 3 in progress: tracking (Milestone 1), AI support (4a, 4b) and rider position
-+ ETA (Milestone 2) done; 4b deployed (see Deployment); Milestone 2 committed, deployment pending.
+Day 1 and Day 2 complete. Day 3: tracking (Milestone 1), AI support (4a, 4b) and rider position + ETA
+(Milestone 2) done and deployed (9329845, see Deployment); local load test done; README updated.
+Remaining: final submission check.
 
 
 ## Done
@@ -60,14 +61,23 @@ Day 1 and Day 2 complete. Day 3 in progress: tracking (Milestone 1), AI support 
   as Redis); Redis gets what Postgres holds, versioned by position_at. GET /api/orders/{id}/eta: haversine x
   road factor 1.3 at 20 km/h, prep from the restaurant's history (>= 5 of the newest 20 other orders) or its
   default; kinds estimate / earliest / none; no traffic, no coordinates in output. Opt-in SSE `event: eta`
-  frames with ?include=eta (no id, not stored). 513 tests passing locally in 5 consecutive full runs; live
-  check passed (none -> earliest -> estimate, a far ping raised the estimate, eta frame on the stream)
+  frames with ?include=eta (no id, not stored). At the Milestone 2 verification point, 513 tests passed
+  locally in five consecutive full-suite runs; live check passed (none -> earliest -> estimate, a far ping
+  raised the estimate, eta frame on the stream). Deployed 26 Dec; database migrated to `0007_rider_position`;
+  backup created before migration: `tomato-20261226-065938.sql.gz`
+- Day 3 local load test (`loadtest/`, results in README and `docs/loadtest/<run_id>/`): isolated database
+  `tomato_load` and Redis db 2, its own API on port 8100, 50,000 seeded orders, open-loop arrivals through the
+  real lifecycle with queue-driven dispatch; correctness, performance and validity judged separately.
+  Valid runs: 0.6 orders/s (80 riders, 3 min) and 2.1 orders/s (40 riders, 10 min): at 2.1 orders/s p95
+  69-230 ms on the key endpoints, READY -> first offer p95 0.59 s, all audits clean, generator max 67%.
+  Two runs (300 and 80 riders) invalid for performance: the load generator saturated; correctness passed
 
 ## Next
-- Deploy Milestone 2 (with approval); load test (local, real measurements); README; then delay
-  classification and Milestone 4c if time allows
-- Integration and concurrency tests; load test (local, real measurements) before any throughput claim —
-  50,000 orders/day NOT yet demonstrated; README and final submission check
+- Final submission check (git status, lint, tests, CI, production health). No new features before it
+- Review and resolve the known dispatch `rider_id` privacy gap before any further release (a known
+  limitation requiring review, not a confirmed exploitable vulnerability; see Known limitations)
+- After submission: reboot the VM for the pending security update (planned, not urgent); set an Azure cost
+  alert and check the credit forecast; delay classification and Milestone 4c only after that, if time allows
 
 ## Known limitations
 - Support (4b): an off-topic question may fall back to the 4a answer (seen once live: the model declared
@@ -78,16 +88,24 @@ Day 1 and Day 2 complete. Day 3 in progress: tracking (Milestone 1), AI support 
 - ETA (Milestone 2): no traffic data; "newer" ping = order the server records pings (the contract has no
   device timestamp); after a rollback to 4b, roll back only with `up -d --no-deps api worker`
 - Live tracking: ETA frames only with ?include=eta (existing clients unchanged by design)
+- Load test: one laptop, short runs; the single-process load generator saturated above 40 riders at 2.1
+  orders/s, so 2x peak and the 3,000-rider ping test were not run and the server's maximum capacity is not
+  established. Not a 24 h soak and not the production VM. 50,000 orders/day is NOT claimed as demonstrated
 
 ## Open questions
-ADR-0005 organiser questions; deployment target: must be free with no card (Oracle and Koyeb both need one).
+ADR-0005 organiser questions. (Deployment target resolved: Azure for Students VM, see Deployment.)
 
 ## Deployment
 - Azure for Students VM (Standard_B2als_v2, India South Central), Docker Compose: api, worker,
   postgres (named volume tomato-live_pgdata), redis, caddy (HTTPS). Only ports 22/80/443 are open.
-- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: 68a9f3e, 4b)
-- GEMINI_API_KEY lives only in the server's .env (mode 600), entered with `read -s`; rollback image
-  `tomato-live-app:previous` (4a) and backup tomato-20261225-173459.sql.gz kept from the 4b deploy
+- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: 9329845, Milestone 2;
+  includes 4b). Verified 26 Dec: commit on the server, alembic 0007_rider_position, ETA endpoint 401 without
+  a token, POST /api/support/ask present in the production OpenAPI
+- GEMINI_API_KEY lives only in the server's .env (mode 600), entered with `read -s`; latest backup
+  `tomato-20261226-065938.sql.gz` (before the Milestone 2 migration). Rollback image: check
+  `docker image ls tomato-live-app` on the server before relying on it (not recorded here)
+- The VM reports "System restart required" (pending security update): reboot after submission, then check
+  that all containers are back
 - Redeploy only after local tests and green CI, with the redeploy-only sequence (pins the tested commit;
   backup before migrate; migration failure leaves the running version untouched). Never edit the
   generated compose.yml/Dockerfile/Caddyfile on the server; secrets live only in the server's .env.
