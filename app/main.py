@@ -26,7 +26,8 @@ from app.tracking.hub import TrackingHub, asyncpg_dsn
 from app.tracking.router import router as tracking_router
 
 DESCRIPTION = """
-**Correct by construction. Intelligent by design. Proven under load.**
+**Correct by construction. Intelligent by design. Load-tested locally, with correctness verified under
+sustained workloads.**
 
 Order dispatch and live tracking backend. Every error uses one format:
 `{"error": {"code", "message", "details", "request_id"}}`.

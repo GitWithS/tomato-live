@@ -15,20 +15,25 @@ from app.tracking.stream import SSEResponse, event_stream
 router = APIRouter(prefix="/api/orders", tags=["tracking"])
 
 MAX_SEQ = 2**31 - 1  # order_events.seq is an integer column
-INCLUDABLE = ("eta",)
+INCLUDABLE = ("eta", "location")
+DEFAULT_INCLUDE = frozenset(INCLUDABLE)  # ADR-0016: customers get rider location and ETA without asking
+NONE = "none"
 
 
 def parse_include(value: str | None) -> set[str]:
-    """`?include=eta`: optional extra frames, off unless asked for (existing clients see no change)."""
+    """Extra frames besides the order events: both by default; `?include=eta`, `?include=location` or
+    `?include=eta,location` to choose; `?include=none` for the order events only."""
     if value is None or value.strip() == "":
-        return set()
+        return set(DEFAULT_INCLUDE)
     wanted = {part.strip() for part in value.split(",")}
+    if wanted == {NONE}:
+        return set()
     unknown = sorted(wanted - set(INCLUDABLE))
     if unknown:
         raise ApiError(
             400,
             "INVALID_INCLUDE",
-            "include may only list: " + ", ".join(INCLUDABLE),
+            "include may only list: " + ", ".join(INCLUDABLE) + " (or be exactly: none)",
             {"unknown": [u[:32] for u in unknown[:5]]},
         )
     return wanted
@@ -52,7 +57,7 @@ def parse_last_event_id(value: str | None) -> int:
     response_model=None,  # the handler returns its own SSEResponse
     responses={
         200: {"content": {"text/event-stream": {}}, "description": "Server-Sent Events stream"},
-        400: {"description": "Last-Event-ID is not a valid event id, or include lists something unknown"},
+        400: {"description": "Last-Event-ID is not a valid event id, or include is not valid"},
         404: {"description": "No such order, or the caller is not a party to it"},
         503: {"description": "Too many streams on this server, or it is restarting (see Retry-After)"},
     },
@@ -63,7 +68,11 @@ async def track_order(
     principal: Principal = Depends(current_principal),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     include: str | None = Query(
-        default=None, description="`eta` adds `event: eta` frames (no id; see GET /api/orders/{id}/eta)"
+        default=None,
+        description=(
+            "Extra frames (no `id:`), both by default: `location` (the assigned rider's position) and `eta` "
+            "(see GET /api/orders/{id}/eta). `none` sends the order events only."
+        ),
     ),
 ) -> SSEResponse:
     """Stream this order's events. Each event's SSE `id` is its sequence number.
@@ -72,10 +81,20 @@ async def track_order(
     stream starts with the order's full history. After the order is DELIVERED or CANCELLED and every event
     has been sent, the server sends `event: end` and closes. Comments (`: ping`) are heartbeats.
 
-    With `?include=eta` the stream also carries `event: eta` frames: the same body as
-    GET /api/orders/{id}/eta, without an `id:` (they are not order events and never affect Last-Event-ID).
-    One comes after the replay, then whenever new events or a newer rider position change the estimate
-    materially; none after the order has finished.
+    By default the stream also carries two kinds of extra frames, neither with an `id:` (they are not order
+    events, are never stored, and never affect Last-Event-ID); `?include=none` turns both off:
+
+    - `event: location`: the assigned rider's latest stored position,
+      `{"type": "rider_location", "order_id", "lat", "lng", "position_at", "age_seconds"}` (coordinates
+      rounded to 4 decimals). Only to the order's customer and admins, only while the order is READY or
+      PICKED_UP with a rider assigned, and only while the position is fresh (at most 60 s old); sent as soon
+      as the order becomes eligible, then whenever the rider has a newer position (checked about every 5 s).
+      Restaurants and riders never receive rider coordinates. No frame is sent for a stale position, so a
+      client must stop showing a position as live once its `position_at` is more than 60 s old (the absence
+      of newer frames does not mean the last one is still current).
+    - `event: eta`: `{"type": "eta", ...}` plus the same fields as GET /api/orders/{id}/eta. One comes after
+      the replay, then whenever new events or a newer rider position change the estimate materially; none
+      after the order has finished.
 
     Authentication is the usual `Authorization: Bearer <token>` header; tokens in the URL are not accepted.
     The browser's native `EventSource` cannot set that header, so browser clients should read the stream
@@ -116,7 +135,9 @@ async def track_order(
         )
     try:
         eta_source = (lambda: order_eta(engine, order_id, principal, settings)) if "eta" in wanted else None
-        stream = event_stream(engine, hub, settings, order_id, principal, after, eta=eta_source)
+        stream = event_stream(
+            engine, hub, settings, order_id, principal, after, eta=eta_source, location="location" in wanted
+        )
         return SSEResponse(
             stream, send_timeout=settings.tracking_send_timeout_seconds, on_close=hub.release_stream
         )

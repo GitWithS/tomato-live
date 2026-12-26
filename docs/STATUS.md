@@ -3,7 +3,8 @@
 ## Current phase
 Day 1 and Day 2 complete. Day 3: tracking (Milestone 1), AI support (4a, 4b) and rider position + ETA
 (Milestone 2) done and deployed (9329845, see Deployment); local load test done; README updated.
-Remaining: final submission check.
+Day 4: Milestone 5 (rider location on the tracking stream) implemented and tested, not yet deployed.
+Remaining: deploy Milestone 5, final submission check (deadline moved to 27 Dec, end of day).
 
 
 ## Done
@@ -65,6 +66,14 @@ Remaining: final submission check.
   locally in five consecutive full-suite runs; live check passed (none -> earliest -> estimate, a far ping
   raised the estimate, eta frame on the stream). Deployed 26 Dec; database migrated to `0007_rider_position`;
   backup created before migration: `tomato-20261226-065938.sql.gz`
+- Day 4 Milestone 5: rider location on the tracking stream (ADR-0016). `event: location` frames with the
+  assigned rider's stored position (order_id, lat/lng to 4 decimals, position_at, age_seconds; no rider id),
+  no SSE id, never stored. Only the order's customer and admins, only while READY or PICKED_UP; restaurants
+  and riders never. A position older than 60 s is never sent as live (the ETA reports the staleness). The
+  stored position is sent as soon as the order becomes eligible, without waiting for a ping. Woken by the
+  hub's one shared poll (pings send no NOTIFY). Location and ETA frames on by default, `?include=none` for
+  events only. /docs tagline matches the README; version 0.9.0 (pre-stable). 531 tests passing locally in three
+  consecutive full-suite runs (18 new; each of nine deliberate breaks caught). Not yet deployed
 - Day 3 local load test (`loadtest/`, results in README and `docs/loadtest/<run_id>/`): isolated database
   `tomato_load` and Redis db 2, its own API on port 8100, 50,000 seeded orders, open-loop arrivals through the
   real lifecycle with queue-driven dispatch; correctness, performance and validity judged separately.
@@ -73,7 +82,8 @@ Remaining: final submission check.
   Two runs (300 and 80 riders) invalid for performance: the load generator saturated; correctness passed
 
 ## Next
-- Final submission check (git status, lint, tests, CI, production health). No new features before it
+- Deploy Milestone 5 (with approval; no migration), verify location frames live, update the deployed commit
+  in README/STATUS; then the final submission check (git status, lint, tests, CI, production health)
 - Review and resolve the known dispatch `rider_id` privacy gap before any further release (a known
   limitation requiring review, not a confirmed exploitable vulnerability; see Known limitations)
 - After submission: reboot the VM for the pending security update (planned, not urgent); set an Azure cost
@@ -84,10 +94,12 @@ Remaining: final submission check.
   evidence it was not given; the choice was rejected and the correct out-of-scope reply was given)
 - Support (4b): the call budget is per process and restarts at zero when the app restarts; Google's own
   free-tier limits remain the outer bound
-- Privacy: GET /api/orders/{id} shows `dispatch.current_offer.rider_id` to customers (flagged, not fixed)
+- Privacy: GET /api/orders/{id} shows `dispatch.current_offer.rider_id` to customers (flagged, not fixed;
+  deliberately left out of the Milestone 5 release to keep its scope to rider location)
 - ETA (Milestone 2): no traffic data; "newer" ping = order the server records pings (the contract has no
   device timestamp); after a rollback to 4b, roll back only with `up -d --no-deps api worker`
-- Live tracking: ETA frames only with ?include=eta (existing clients unchanged by design)
+- Live tracking: rider positions reach a stream within about one shared-poll interval (5 s) plus the ping
+  interval; no per-ping push by design (ADR-0016)
 - Load test: one laptop, short runs; the single-process load generator saturated above 40 riders at 2.1
   orders/s, so 2x peak and the 3,000-rider ping test were not run and the server's maximum capacity is not
   established. Not a 24 h soak and not the production VM. 50,000 orders/day is NOT claimed as demonstrated

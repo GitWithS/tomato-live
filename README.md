@@ -62,7 +62,13 @@ AI support is optional: set `GEMINI_API_KEY` in `.env` to enable Gemini tool cal
   `POST /api/orders/{id}/status` ACCEPTED, then READY → the worker offers the order to a nearby ONLINE rider
   (riders become ONLINE by sending `POST /api/riders/{id}/location`) → rider `GET /api/riders/{id}/offers` and
   `POST .../offers/{offerId}/accept` → PICKED_UP → DELIVERED. Follow it live with `GET /api/orders/{id}/track`
-  (SSE; add `?include=eta` for ETA frames) and `GET /api/orders/{id}/eta`.
+  (SSE): status events with replay by `Last-Event-ID`, plus, by default, `event: eta` frames whenever the
+  estimate moves and, **for the order's customer and admins only**, `event: location` frames with the
+  assigned rider's position (`order_id`, `lat`, `lng` to 4 decimals, `position_at`, `age_seconds`) while the
+  order is READY or PICKED_UP. A position older than 60 s is never sent, and clients must not show a
+  retained position as live once its `position_at` is more than 60 s old; restaurants and riders never
+  receive rider coordinates. `?include=none` gives the events only. `GET /api/orders/{id}/eta` returns the
+  same ETA.
 
 ## AI support
 `POST /api/support/ask` uses **genuine tool calling with Gemini** (`gemini-3.5-flash-lite`, free tier): the

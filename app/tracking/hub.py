@@ -11,6 +11,10 @@ Two sources of wake-ups:
    `orders.event_seq` for every tracked order (`WHERE id = ANY(...)`, in chunks) and wakes only the streams
    whose cursor is behind. Cost: one query per interval per process, whatever the number of streams.
    The query borrows a pooled connection and returns it at once; nothing is held between polls.
+   The same query also reads the assigned rider's `position_at` (LEFT JOIN riders): a stream that sends
+   rider locations is woken when its rider has a NEWER stored position than the one it last considered.
+   Rider pings themselves send no NOTIFY (a ping every 5 s per rider would flood the listener); a new
+   position reaches a customer within one poll interval instead (ADR-0016).
 """
 
 import asyncio
@@ -19,6 +23,7 @@ import signal
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from types import FrameType
 from typing import Any
 
@@ -48,6 +53,8 @@ class Subscription:
 
     after: int
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+    location: bool = False  # the stream sends rider locations: wake it for newer rider positions too
+    position_seen: datetime | None = None  # newest rider position_at the stream has considered
 
 
 class TrackingHub:
@@ -136,9 +143,10 @@ class TrackingHub:
         self.active_streams -= 1
 
     @contextlib.contextmanager
-    def subscribe(self, order_id: str, after: int = 0) -> Iterator[Subscription]:
-        """Register interest in an order; the subscription's `wake` is set when it may have new events."""
-        sub = Subscription(after=after)
+    def subscribe(self, order_id: str, after: int = 0, *, location: bool = False) -> Iterator[Subscription]:
+        """Register interest in an order; the subscription's `wake` is set when it may have new events
+        (or, with `location`, when the order's rider has a newer stored position)."""
+        sub = Subscription(after=after, location=location)
         self._subscribers.setdefault(order_id, set()).add(sub)
         try:
             yield sub
@@ -164,23 +172,33 @@ class TrackingHub:
     # ---------- the shared safety poll ----------
 
     async def poll_once(self) -> int:
-        """One batched read of event_seq for every tracked order; wakes only streams that are behind.
+        """One batched read of event_seq (and the assigned rider's position_at) for every tracked order;
+        wakes only streams that are behind, or that send locations and have not seen the newest position.
 
         Returns the number of subscriptions woken. Safe to call at any time (the loop below calls it).
         """
         order_ids = self.tracked_orders()
-        heads: dict[str, int] = {}
+        heads: dict[str, tuple[int, datetime | None]] = {}
         for i in range(0, len(order_ids), POLL_CHUNK):
             chunk = [uuid.UUID(o) for o in order_ids[i : i + POLL_CHUNK]]
             async with self._engine.connect() as conn:  # returned to the pool before anyone is woken
                 rows = await conn.execute(
-                    text("SELECT id, event_seq FROM orders WHERE id = ANY(:ids)"), {"ids": chunk}
+                    text(
+                        "SELECT o.id, o.event_seq, r.position_at FROM orders o "
+                        "LEFT JOIN riders r ON r.id = o.rider_id WHERE o.id = ANY(:ids)"
+                    ),
+                    {"ids": chunk},
                 )
-                heads.update({str(r.id): r.event_seq for r in rows})
+                heads.update({str(r.id): (r.event_seq, r.position_at) for r in rows})
         woken = 0
-        for order_id, head in heads.items():
+        for order_id, (head, position_at) in heads.items():
             for sub in self._subscribers.get(order_id, ()):
-                if sub.after < head:
+                newer_position = (
+                    sub.location
+                    and position_at is not None
+                    and (sub.position_seen is None or position_at > sub.position_seen)
+                )
+                if sub.after < head or newer_position:
                     sub.wake.set()
                     woken += 1
         self.polls += 1

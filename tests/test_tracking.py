@@ -394,7 +394,7 @@ async def test_streams_share_one_poll_that_reads_all_orders_in_one_query_and_wak
 
         statements.clear()
         assert await quiet.poll_once() == 3  # a1, a2 and b are behind; `other` is not
-        poll_queries = [s for s in statements if "event_seq FROM orders WHERE id = ANY" in s]
+        poll_queries = [s for s in statements if "o.event_seq, r.position_at FROM orders o" in s]
         assert len(statements) == len(poll_queries) == 1  # ONE batched query for all three orders
 
         assert (await cols["a1"].events(1))[0]["id"] == "2"
@@ -810,8 +810,10 @@ def spawn_api():
 
 @asynccontextmanager
 async def http_stream(base: str, order_id, token: str, last_event_id: str | None = None):
+    """Order events only (`?include=none`): these tests check replay and reconnects frame by frame; the
+    default location/ETA frames (ADR-0016) are covered in tests/test_tracking_location.py."""
     headers = auth(token) | ({"Last-Event-ID": last_event_id} if last_event_id else {})
-    url = f"{base}/api/orders/{order_id}/track"
+    url = f"{base}/api/orders/{order_id}/track?include=none"
     async with (
         httpx.AsyncClient(timeout=httpx.Timeout(10, read=None)) as h,
         h.stream("GET", url, headers=headers) as r,

@@ -15,11 +15,23 @@ Rules (ADR-0011):
   been sent; status, parties and head are read in the same statement (one snapshot) as the events.
 - Sending is backpressured (each chunk waits for the socket); a client that stops reading for
   `tracking_send_timeout_seconds` is disconnected, so nothing piles up in memory.
-- ETA frames (ADR-0014) only when the client asked for them (`?include=eta`): `event: eta` WITHOUT an `id:`,
-  never stored in order_events, so the replay and Last-Event-ID are exactly as without them. Considered
-  after the replay, after any read that delivered events, and at each heartbeat tick (newer rider
-  positions create no events); sent only when the ETA changed materially (model.materially_changed), and
-  never once the order is DELIVERED/CANCELLED. An ETA failure skips the frame, never the stream.
+- ETA frames (ADR-0014; on by default since ADR-0016, `?include=none` turns them off): `event: eta` WITHOUT
+  an `id:`, never stored in order_events, so the replay and Last-Event-ID are exactly as without them.
+  Considered after the replay, after any read that delivered events or a newer rider position, and at each
+  heartbeat tick; sent only when the ETA changed materially (model.materially_changed), and never once the
+  order is DELIVERED/CANCELLED. An ETA failure skips the frame, never the stream.
+- Rider location frames (ADR-0016; on by default): `event: location` WITHOUT an `id:`, never stored. The
+  assigned rider's position is read in the SAME statement as the order's status, parties and events (one
+  snapshot). A frame is sent when privacy.rider_location_visible allows it (the customer or an admin, order
+  READY or PICKED_UP), the position is FRESH (age <= eta_position_max_age_seconds, 60 s: the same limit as
+  the offline rule and the ETA) and its `position_at` is newer than the last one THIS stream sent. Sending
+  does not depend on what woke the stream, so an order that becomes eligible (assignment, or READY) gets the
+  stored position at once, without waiting for a new ping. A stale position is never sent, and no frame says
+  "now stale": the CLIENT must stop showing a position as live once its `position_at` is more than 60 s old
+  (receiving no newer frame is not a sign that the last one is still current); the ETA frames report the
+  staleness themselves. Newer positions
+  wake the stream through the hub's shared poll (rider pings send no NOTIFY). Payload: order_id, lat, lng
+  (4 decimals, about 11 m), position_at, age_seconds; no rider id.
 """
 
 import asyncio
@@ -29,6 +41,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -43,13 +56,14 @@ from app.eta.model import Eta, materially_changed
 from app.eta.schemas import EtaOut
 from app.orders.state_machine import CANCELLED, DELIVERED, OrderFacts, is_party
 from app.tracking.hub import TrackingHub
-from app.tracking.privacy import visible_payload
+from app.tracking.privacy import rider_location_visible, visible_payload
 
 log = structlog.get_logger(__name__)
 
 TERMINAL = (DELIVERED, CANCELLED)
 RETRY_MS = 3000  # how long a browser waits before reconnecting (it then sends Last-Event-ID)
 BATCH = 100  # events per read; a longer backlog is read in several batches
+LOCATION_DECIMALS = 4  # about 11 m: enough to watch the rider move, no more precise than needed
 
 EtaSource = Callable[[], Awaitable[tuple[Eta, EtaOut] | None]]
 
@@ -63,21 +77,35 @@ class Event:
 
 
 @dataclass(frozen=True)
+class RiderPosition:
+    """The assigned rider's stored position, read in the same statement as the order (one snapshot)."""
+
+    lat: float
+    lng: float
+    position_at: datetime
+    age: float  # seconds since position_at, measured by the database clock in the same statement
+
+
+@dataclass(frozen=True)
 class Snapshot:
     facts: OrderFacts  # status and parties, for the end rule and the access re-check
     head: int  # orders.event_seq: the newest event that exists
     events: list[Event]
+    rider_position: RiderPosition | None = None  # None: no rider assigned, or no stored position yet
 
 
 async def read_snapshot(engine: AsyncEngine, order_id: uuid.UUID, after: int) -> Snapshot | None:
-    """Order status and parties, newest seq and the next events after the cursor, from ONE statement."""
+    """Order status and parties, newest seq, the next events after the cursor and the assigned rider's
+    stored position, from ONE statement."""
     async with engine.connect() as conn:
         rows = (
             await conn.execute(
                 text(
                     "SELECT o.status, o.customer_id, o.restaurant_id, o.rider_id, o.payment_status, "
-                    "o.event_seq, e.seq, e.type, e.payload, e.created_at "
-                    "FROM orders o LEFT JOIN LATERAL ("
+                    "o.event_seq, e.seq, e.type, e.payload, e.created_at, "
+                    "r.last_lat, r.last_lng, r.position_at, "
+                    "GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp() - r.position_at)) AS position_age "
+                    "FROM orders o LEFT JOIN riders r ON r.id = o.rider_id LEFT JOIN LATERAL ("
                     "  SELECT seq, type, payload, created_at FROM order_events "
                     "  WHERE order_id = o.id AND seq > :after AND seq <= o.event_seq "
                     "  ORDER BY seq LIMIT :limit"
@@ -106,7 +134,17 @@ async def read_snapshot(engine: AsyncEngine, order_id: uuid.UUID, after: int) ->
         for r in rows
         if r.seq is not None
     ]
-    return Snapshot(facts=facts, head=first.event_seq, events=events)
+    position = (
+        None
+        if first.position_at is None  # all-or-nothing CHECK: no position_at means no coordinates either
+        else RiderPosition(
+            lat=float(first.last_lat),
+            lng=float(first.last_lng),
+            position_at=first.position_at,
+            age=float(first.position_age),
+        )
+    )
+    return Snapshot(facts=facts, head=first.event_seq, events=events, rider_position=position)
 
 
 def event_frame(order_id: uuid.UUID, event: Event, role: str) -> bytes:
@@ -128,7 +166,20 @@ HEARTBEAT = b": ping\n\n"
 
 
 def eta_frame(out: EtaOut) -> bytes:
-    return f"event: eta\ndata: {out.model_dump_json()}\n\n".encode()  # no `id:` (ADR-0014)
+    data = {"type": "eta", **out.model_dump(mode="json")}  # the GET /eta body, tagged for plain parsers
+    return f"event: eta\ndata: {json.dumps(data, separators=(',', ':'))}\n\n".encode()  # no `id:`
+
+
+def location_frame(order_id: uuid.UUID, pos: RiderPosition) -> bytes:
+    data = {  # deliberately minimal: no rider id (the customer needs where, not who)
+        "type": "rider_location",
+        "order_id": str(order_id),
+        "lat": round(pos.lat, LOCATION_DECIMALS),
+        "lng": round(pos.lng, LOCATION_DECIMALS),
+        "position_at": pos.position_at.isoformat(),
+        "age_seconds": int(pos.age),
+    }
+    return f"event: location\ndata: {json.dumps(data, separators=(',', ':'))}\n\n".encode()  # no `id:`
 
 
 async def event_stream(
@@ -141,9 +192,12 @@ async def event_stream(
     *,
     clock: Callable[[], float] = time.monotonic,
     eta: EtaSource | None = None,
+    location: bool = False,
 ) -> AsyncIterator[bytes]:
     yield f"retry: {RETRY_MS}\n\n".encode()
     last_eta: Eta | None = None
+    last_location_at: datetime | None = None  # position_at of the last location frame THIS stream sent
+    max_position_age = settings.eta_position_max_age_seconds
     eta_due = eta is not None  # the first ETA comes right after the replay
 
     async def next_eta_frame() -> bytes | None:
@@ -171,7 +225,7 @@ async def event_stream(
         # Ends without `end`: the client reconnects with Last-Event-ID and nothing is lost.
         return hub.closing.is_set() or clock() >= deadline
 
-    with hub.subscribe(str(order_id), after) as sub:  # subscribe BEFORE the first read (no lost wake-up)
+    with hub.subscribe(str(order_id), after, location=location) as sub:  # BEFORE the first read
         while True:
             if must_stop():  # also stops a stream that always has another batch to send
                 return
@@ -193,6 +247,21 @@ async def event_stream(
                     return
                 yield end_frame(snap.facts.status)
                 return
+            pos = snap.rider_position
+            if location and pos is not None:
+                if sub.position_seen is None or pos.position_at > sub.position_seen:
+                    sub.position_seen = pos.position_at  # the shared poll stops waking us for this one
+                    eta_due = eta is not None  # a newer position can move the estimate
+                if (
+                    rider_location_visible(principal.role, snap.facts.status)
+                    and pos.age <= max_position_age  # never a stale position as if it were live
+                    and (last_location_at is None or pos.position_at > last_location_at)
+                ):
+                    if must_stop():
+                        return
+                    yield location_frame(order_id, pos)
+                    last_location_at = pos.position_at
+                    last_sent = clock()
             if eta_due:  # caught up: after the replay, or after new events
                 eta_due = False
                 frame = await next_eta_frame()

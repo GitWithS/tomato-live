@@ -17,9 +17,17 @@ Audit of every payload written today (app/orders, app/payments, app/dispatch):
   OFFER_EXPIRED      offer_id, rider_id                        -> nothing
   OFFER_CANCELLED    offer_id, rider_id, reason                -> nothing
   RIDER_ASSIGNED     offer_id, rider_id                        -> rider_id (the rider delivering the order)
+
+Rider location frames (`event: location`, ADR-0016) are not order events and follow their own rule
+(`rider_location_visible`): only the order's customer and admins, and only while a rider is assigned and the
+order is READY or PICKED_UP. Restaurants, riders and anyone else never receive rider coordinates. Nothing
+before assignment or after DELIVERED/CANCELLED; a stale position (older than the 60 s freshness limit) is
+never sent as live (app/tracking/stream.py).
 """
 
 from typing import Any
+
+from app.orders.state_machine import PICKED_UP, READY
 
 PUBLIC_FIELDS: dict[str, tuple[str, ...]] = {
     "ORDER_PLACED": ("total",),
@@ -38,3 +46,12 @@ def visible_payload(role: str, event_type: str, payload: dict[str, Any]) -> dict
         return payload
     allowed = PUBLIC_FIELDS.get(event_type, ())
     return {k: payload[k] for k in allowed if k in payload}
+
+
+LOCATION_ROLES = ("customer", "admin")  # restaurants and riders never receive rider coordinates
+
+
+def rider_location_visible(role: str, status: str) -> bool:
+    """May this party of the order see its assigned rider's position right now (ADR-0016)?
+    The caller must already be a party to the order (the stream checks that on every read)."""
+    return role in LOCATION_ROLES and status in (READY, PICKED_UP)

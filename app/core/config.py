@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "Tomato Live — Intelligent Delivery Orchestration Engine"
-    app_version: str = "0.0.1"
+    app_version: str = "0.9.0"
     app_env: Literal["local", "test", "production"] = "local"
     log_level: str = "INFO"
 

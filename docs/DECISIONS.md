@@ -176,3 +176,29 @@ with Docker Compose running api, worker, PostgreSQL (named volume), Redis and Ca
 backup before migrating, and leave the running version untouched if a migration fails. The deployment files
 are generated on the server and are not in this repository. The ADR-0009 profiles (`split`/`single`), idle
 quiet mode and Neon/Upstash budgets were not implemented, because a single always-on VM does not need them.
+
+## ADR-0016 Rider location on the tracking stream; location and ETA frames on by default
+The brief requires customers to see the rider move live with an ETA. The SSE stream (ADR-0011) now carries
+`event: location` frames with the assigned rider's STORED position (`riders.last_lat/last_lng/position_at`,
+ADR-0014): `{"type": "rider_location", "order_id", "lat", "lng", "position_at", "age_seconds"}`, coordinates
+rounded to 4 decimals (about 11 m), no rider id (the customer needs where, not who), no `id:`, never stored in
+`order_events` (replay and Last-Event-ID unchanged). Privacy (`privacy.rider_location_visible`): ONLY the
+order's customer and admins, ONLY while a rider is assigned and the order is READY or PICKED_UP; restaurants
+(even while READY), riders and anyone else never receive rider coordinates; nothing before assignment or after
+DELIVERED/CANCELLED. Freshness: a position older than `ETA_POSITION_MAX_AGE_SECONDS` (60 s, the same limit as
+the offline rule and the ETA) is never sent, and no frame announces that a position has gone stale.
+Client contract: a client must NOT display a retained position as live once its `position_at` is more than
+60 s old; the absence of newer frames never means the last one is still current. The ETA frames report the
+staleness themselves (READY falls back to an `earliest` lower bound, PICKED_UP to no estimate, both with the
+position's age). A frame is sent when the position is visible,
+fresh and newer than the last one THIS stream sent, whatever woke the stream: an order that becomes eligible
+(assignment, or becoming READY) gets the stored position at once, without waiting for a new ping. Pings send
+no NOTIFY (one per rider every 5 s would flood the listener): the hub's ONE shared poll per process reads
+`position_at` with `event_seq` (LEFT JOIN riders) and wakes only location streams that have not considered the
+newest position, so a move reaches the customer within about one poll interval (5 s) at the cost of the same
+single query; the stream reads the position in its existing one-statement snapshot with status, parties and
+events. A newer position also makes the ETA due (still sent only on a material change). Location and ETA
+frames are ON by default, because a client that only knows `GET /api/orders/{id}/track` should receive what
+the brief asks for; `?include=none` restores the events-only stream, `?include=eta` / `?include=location`
+select one. Not in this ADR: hiding `dispatch.current_offer.rider_id` from customers on GET /api/orders/{id}
+(a known limitation, deliberately deferred).
