@@ -15,6 +15,11 @@ Rules (ADR-0011):
   been sent; status, parties and head are read in the same statement (one snapshot) as the events.
 - Sending is backpressured (each chunk waits for the socket); a client that stops reading for
   `tracking_send_timeout_seconds` is disconnected, so nothing piles up in memory.
+- ETA frames (ADR-0014) only when the client asked for them (`?include=eta`): `event: eta` WITHOUT an `id:`,
+  never stored in order_events, so the replay and Last-Event-ID are exactly as without them. Considered
+  after the replay, after any read that delivered events, and at each heartbeat tick (newer rider
+  positions create no events); sent only when the ETA changed materially (model.materially_changed), and
+  never once the order is DELIVERED/CANCELLED. An ETA failure skips the frame, never the stream.
 """
 
 import asyncio
@@ -22,7 +27,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +39,8 @@ from starlette.types import Receive, Scope, Send
 
 from app.auth.tokens import Principal
 from app.core.config import Settings
+from app.eta.model import Eta, materially_changed
+from app.eta.schemas import EtaOut
 from app.orders.state_machine import CANCELLED, DELIVERED, OrderFacts, is_party
 from app.tracking.hub import TrackingHub
 from app.tracking.privacy import visible_payload
@@ -43,6 +50,8 @@ log = structlog.get_logger(__name__)
 TERMINAL = (DELIVERED, CANCELLED)
 RETRY_MS = 3000  # how long a browser waits before reconnecting (it then sends Last-Event-ID)
 BATCH = 100  # events per read; a longer backlog is read in several batches
+
+EtaSource = Callable[[], Awaitable[tuple[Eta, EtaOut] | None]]
 
 
 @dataclass(frozen=True)
@@ -118,6 +127,10 @@ def end_frame(status: str) -> bytes:
 HEARTBEAT = b": ping\n\n"
 
 
+def eta_frame(out: EtaOut) -> bytes:
+    return f"event: eta\ndata: {out.model_dump_json()}\n\n".encode()  # no `id:` (ADR-0014)
+
+
 async def event_stream(
     engine: AsyncEngine,
     hub: TrackingHub,
@@ -127,8 +140,29 @@ async def event_stream(
     after: int,
     *,
     clock: Callable[[], float] = time.monotonic,
+    eta: EtaSource | None = None,
 ) -> AsyncIterator[bytes]:
     yield f"retry: {RETRY_MS}\n\n".encode()
+    last_eta: Eta | None = None
+    eta_due = eta is not None  # the first ETA comes right after the replay
+
+    async def next_eta_frame() -> bytes | None:
+        nonlocal last_eta
+        if eta is None:
+            return None
+        try:
+            found = await eta()
+        except Exception as exc:  # noqa: BLE001 - an ETA problem must never break the event stream
+            log.warning("tracking_eta_failed", order_id=str(order_id), error_type=type(exc).__name__)
+            return None
+        if found is None or found[0].order_status in TERMINAL:
+            return None
+        current, out = found
+        if not materially_changed(last_eta, current, settings.eta_sse_min_change_seconds):
+            return None
+        last_eta = current
+        return eta_frame(out)
+
     heartbeat = settings.tracking_heartbeat_seconds
     last_sent = clock()
     deadline = last_sent + settings.tracking_max_stream_seconds
@@ -151,6 +185,7 @@ async def event_stream(
                 yield event_frame(order_id, event, principal.role)
                 after = sub.after = event.seq  # the shared poll compares this with orders.event_seq
                 last_sent = clock()
+                eta_due = eta is not None  # an event may change the ETA's inputs (assignment, pickup)
             if len(snap.events) == BATCH:
                 continue  # more backlog: read on (the deadline is checked first)
             if snap.facts.status in TERMINAL and after >= snap.head:
@@ -158,13 +193,24 @@ async def event_stream(
                     return
                 yield end_frame(snap.facts.status)
                 return
+            if eta_due:  # caught up: after the replay, or after new events
+                eta_due = False
+                frame = await next_eta_frame()
+                if frame is not None:
+                    if must_stop():
+                        return
+                    yield frame
+                    last_sent = clock()
 
             while not sub.wake.is_set():  # wait for a wake-up; heartbeat meanwhile
                 if must_stop():
                     return
                 now = clock()
                 if now - last_sent >= heartbeat:
-                    yield HEARTBEAT
+                    frame = await next_eta_frame()  # newer rider positions create no events
+                    if must_stop():
+                        return
+                    yield frame or HEARTBEAT  # a sent ETA frame is the heartbeat
                     last_sent = now = clock()
                 timeout = min(last_sent + heartbeat, deadline) - now
                 with contextlib.suppress(TimeoutError):

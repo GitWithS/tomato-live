@@ -43,6 +43,44 @@ return 1
 """
 
 
+# One statement. `locked` takes the rider's row lock; `t` reads the time ONCE, and only from the locked row,
+# so the time is read after the lock (CLAUDE.md rule 3). That one value `t.now` is used for last_seen_at
+# and for the position. (last_lat, last_lng, position_at) is one observation, stored whole or not at all:
+# all three use the SAME condition, `t.now` strictly later than the stored last_seen_at (or no ping ever
+# recorded). Then GREATEST also writes `t.now`, so when this code stores a position, position_at equals
+# last_seen_at (a ping of the previous release, after a rollback, may later move last_seen_at alone).
+# If the clock is behind or equal (it stepped back, or two pings got the same microsecond), the previous
+# observation - or NULL, for a rider without one yet, e.g. right after migration 0007 - is kept whole and
+# never re-stamped. Same rule as Redis, whose version is the position's time in microseconds and which
+# refuses an equal or older version (_SAVE_POSITION_LUA). Pings to one rider are serialised by the row
+# lock, so a ping recorded earlier never overwrites one recorded later. The order is the order in which
+# the SERVER records pings: the frozen ping contract has no device timestamp, so a ping delayed in transit
+# cannot be told apart (ADR-0014). GREATEST: last_seen_at never moves backwards (it ignores a NULL).
+_ACCEPT = "r.last_seen_at IS NULL OR t.now > r.last_seen_at"
+
+
+def ping_sql(now_expression: str) -> str:
+    """The ping statement. Production uses clock_timestamp(); only tests pass another time expression, to
+    check the acceptance rule deterministically. Nothing else in the statement can vary."""
+    return f"""
+WITH locked AS (SELECT id FROM riders WHERE id = :id FOR UPDATE),
+     t AS (SELECT {now_expression} AS now FROM locked)
+UPDATE riders AS r SET
+    status = 'ONLINE',
+    last_seen_at = GREATEST(r.last_seen_at, t.now),
+    last_lat = CASE WHEN {_ACCEPT} THEN :lat ELSE r.last_lat END,
+    last_lng = CASE WHEN {_ACCEPT} THEN :lng ELSE r.last_lng END,
+    position_at = CASE WHEN {_ACCEPT} THEN t.now ELSE r.position_at END
+FROM t
+WHERE r.id = :id
+RETURNING r.last_seen_at, r.last_lat, r.last_lng, r.position_at,
+          (extract(epoch FROM r.position_at) * 1000000)::bigint AS position_version
+"""  # noqa: S608 - the only interpolated values are module constants / a test's fixed expression
+
+
+_PING_SQL = ping_sql("clock_timestamp()")
+
+
 @dataclass(frozen=True)
 class PingResult:
     rider_id: uuid.UUID
@@ -67,24 +105,22 @@ async def save_position(
 async def record_ping(
     engine: AsyncEngine, redis: Redis, rider_id: uuid.UUID, lat: float, lng: float
 ) -> PingResult:
-    """A location ping: mark the rider ONLINE in Postgres (authority), then store the position in Redis."""
+    """A location ping: mark the rider ONLINE and record the position in Postgres (authority, ADR-0014),
+    then copy to Redis what POSTGRES now holds - never the request's coordinates, which Postgres may have
+    refused (clock behind or equal). No stored position yet: no GEO write. A refused ping still re-sends
+    the stored observation, so a Redis that lost its data is rebuilt from Postgres.
+
+    The Redis version is the POSITION's own time (position_at, integer microseconds), not last_seen_at:
+    the two are equal for every position this code stores, but a ping of the previous release (after a
+    rollback) moves last_seen_at without the position, and the version must identify the position it
+    labels. Same unit and clock as the previous release's last_seen_at versions, so all compare correctly
+    in _SAVE_POSITION_LUA (strictly newer wins)."""
     async with engine.begin() as conn:
-        # The UPDATE takes the rider's row lock first; clock_timestamp() is read after it (CLAUDE.md rule 3).
-        # GREATEST: last_seen_at never moves backwards (GREATEST ignores the NULL of a never-seen rider).
-        row = (
-            await conn.execute(
-                text(
-                    "UPDATE riders SET status = 'ONLINE', "
-                    "last_seen_at = GREATEST(last_seen_at, clock_timestamp()) "
-                    "WHERE id = :id "
-                    "RETURNING last_seen_at, (extract(epoch FROM last_seen_at) * 1000000)::bigint AS version"
-                ),
-                {"id": rider_id},
-            )
-        ).first()
+        row = (await conn.execute(text(_PING_SQL), {"id": rider_id, "lat": lat, "lng": lng})).first()
     if row is None:
         raise ApiError(404, "RIDER_NOT_FOUND", "Rider not found")
-    await save_position(redis, rider_id, lat, lng, row.version)
+    if row.position_at is not None:
+        await save_position(redis, rider_id, row.last_lat, row.last_lng, row.position_version)
     return PingResult(rider_id=rider_id, status="ONLINE", last_seen_at=row.last_seen_at)
 
 

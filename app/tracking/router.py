@@ -2,11 +2,12 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.auth.deps import current_principal
 from app.auth.tokens import Principal
 from app.core.errors import ApiError
+from app.eta.service import order_eta
 from app.orders.service import load_order
 from app.orders.state_machine import OrderFacts, is_party
 from app.tracking.stream import SSEResponse, event_stream
@@ -14,6 +15,23 @@ from app.tracking.stream import SSEResponse, event_stream
 router = APIRouter(prefix="/api/orders", tags=["tracking"])
 
 MAX_SEQ = 2**31 - 1  # order_events.seq is an integer column
+INCLUDABLE = ("eta",)
+
+
+def parse_include(value: str | None) -> set[str]:
+    """`?include=eta`: optional extra frames, off unless asked for (existing clients see no change)."""
+    if value is None or value.strip() == "":
+        return set()
+    wanted = {part.strip() for part in value.split(",")}
+    unknown = sorted(wanted - set(INCLUDABLE))
+    if unknown:
+        raise ApiError(
+            400,
+            "INVALID_INCLUDE",
+            "include may only list: " + ", ".join(INCLUDABLE),
+            {"unknown": [u[:32] for u in unknown[:5]]},
+        )
+    return wanted
 
 
 def parse_last_event_id(value: str | None) -> int:
@@ -34,7 +52,7 @@ def parse_last_event_id(value: str | None) -> int:
     response_model=None,  # the handler returns its own SSEResponse
     responses={
         200: {"content": {"text/event-stream": {}}, "description": "Server-Sent Events stream"},
-        400: {"description": "Last-Event-ID is not a valid event id"},
+        400: {"description": "Last-Event-ID is not a valid event id, or include lists something unknown"},
         404: {"description": "No such order, or the caller is not a party to it"},
         503: {"description": "Too many streams on this server, or it is restarting (see Retry-After)"},
     },
@@ -44,6 +62,9 @@ async def track_order(
     request: Request,
     principal: Principal = Depends(current_principal),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    include: str | None = Query(
+        default=None, description="`eta` adds `event: eta` frames (no id; see GET /api/orders/{id}/eta)"
+    ),
 ) -> SSEResponse:
     """Stream this order's events. Each event's SSE `id` is its sequence number.
 
@@ -51,11 +72,17 @@ async def track_order(
     stream starts with the order's full history. After the order is DELIVERED or CANCELLED and every event
     has been sent, the server sends `event: end` and closes. Comments (`: ping`) are heartbeats.
 
+    With `?include=eta` the stream also carries `event: eta` frames: the same body as
+    GET /api/orders/{id}/eta, without an `id:` (they are not order events and never affect Last-Event-ID).
+    One comes after the replay, then whenever new events or a newer rider position change the estimate
+    materially; none after the order has finished.
+
     Authentication is the usual `Authorization: Bearer <token>` header; tokens in the URL are not accepted.
     The browser's native `EventSource` cannot set that header, so browser clients should read the stream
     with `fetch()` (or a fetch-based SSE client) and parse it; curl and server-side clients work as is.
     """
     after = parse_last_event_id(last_event_id)
+    wanted = parse_include(include)
     engine = request.app.state.engine
     async with engine.connect() as conn:  # access check; the connection is returned before streaming
         order = await load_order(conn, order_id)
@@ -88,7 +115,8 @@ async def track_order(
             headers={"Retry-After": "5"},
         )
     try:
-        stream = event_stream(engine, hub, settings, order_id, principal, after)
+        eta_source = (lambda: order_eta(engine, order_id, principal, settings)) if "eta" in wanted else None
+        stream = event_stream(engine, hub, settings, order_id, principal, after, eta=eta_source)
         return SSEResponse(
             stream, send_timeout=settings.tracking_send_timeout_seconds, on_close=hub.release_stream
         )

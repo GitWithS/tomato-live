@@ -1,8 +1,8 @@
 # STATUS — session handoff (update at the end of every session)
 
 ## Current phase
-Day 1 and Day 2 complete. Day 3 in progress: tracking done (Milestone 1), AI support Milestones 4a and 4b
-done and deployed (see Deployment); local implementation continues milestone by milestone.
+Day 1 and Day 2 complete. Day 3 in progress: tracking (Milestone 1), AI support (4a, 4b) and rider position
++ ETA (Milestone 2) done; 4b deployed (see Deployment); Milestone 2 committed, deployment pending.
 
 
 ## Done
@@ -54,10 +54,18 @@ done and deployed (see Deployment); local implementation continues milestone by 
   outcomes only. Off unless GEMINI_API_KEY is set. 414 tests passing locally in 5 consecutive full runs.
   Live check (synthetic data): locally 4 of 5 questions answered by Gemini, the fifth fell back safely;
   in production `source: llm` with the correct answer
+- Day 3 Milestone 2: rider position in Postgres and explainable ETA (ADR-0014). Migration 0007 adds
+  riders.last_lat/last_lng/position_at (all-or-nothing CHECK), backward-compatible. The ping stays one
+  statement: row lock, time read once, position stored only if strictly newer than last_seen_at (same rule
+  as Redis); Redis gets what Postgres holds, versioned by position_at. GET /api/orders/{id}/eta: haversine x
+  road factor 1.3 at 20 km/h, prep from the restaurant's history (>= 5 of the newest 20 other orders) or its
+  default; kinds estimate / earliest / none; no traffic, no coordinates in output. Opt-in SSE `event: eta`
+  frames with ?include=eta (no id, not stored). 513 tests passing locally in 5 consecutive full runs; live
+  check passed (none -> earliest -> estimate, a far ping raised the estimate, eta frame on the stream)
 
 ## Next
-- Rider live location and ETA estimate (with rider position); then delay classification; then
-  Milestone 4c (ETA/delay support tools)
+- Deploy Milestone 2 (with approval); load test (local, real measurements); README; then delay
+  classification and Milestone 4c if time allows
 - Integration and concurrency tests; load test (local, real measurements) before any throughput claim —
   50,000 orders/day NOT yet demonstrated; README and final submission check
 
@@ -67,6 +75,9 @@ done and deployed (see Deployment); local implementation continues milestone by 
 - Support (4b): the call budget is per process and restarts at zero when the app restarts; Google's own
   free-tier limits remain the outer bound
 - Privacy: GET /api/orders/{id} shows `dispatch.current_offer.rider_id` to customers (flagged, not fixed)
+- ETA (Milestone 2): no traffic data; "newer" ping = order the server records pings (the contract has no
+  device timestamp); after a rollback to 4b, roll back only with `up -d --no-deps api worker`
+- Live tracking: ETA frames only with ?include=eta (existing clients unchanged by design)
 
 ## Open questions
 ADR-0005 organiser questions; deployment target: must be free with no card (Oracle and Koyeb both need one).

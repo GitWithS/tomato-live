@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     tracking_poll_seconds: float = Field(default=5.0, gt=0, le=120)  # ONE shared safety poll per process
     tracking_send_timeout_seconds: float = Field(default=30.0, gt=0, le=600)  # slow-client cut-off
 
+    # ETA estimates (app/eta, ADR-0014): distance and an assumed speed; no traffic data.
+    eta_rider_speed_kmh: float = Field(default=20.0, gt=0, le=120)
+    eta_road_factor: float = Field(default=1.3, ge=1.0, le=3.0)  # straight line -> road; never shorter
+    eta_position_max_age_seconds: float = Field(default=60.0, gt=0, le=600)  # 60 = the offline rule
+    eta_prep_history_size: int = Field(default=20, ge=1, le=500)
+    eta_prep_min_samples: int = Field(default=5, ge=1, le=500)
+    eta_sse_min_change_seconds: float = Field(default=30.0, ge=0, le=3600)
+
     # Support answers via Gemini tool calling (app/support/llm.py, ADR-0013). No key = deterministic only.
     gemini_api_key: SecretStr | None = None
     support_llm_model: str = "gemini-3.5-flash-lite"  # explicit: the model list includes unusable models
@@ -70,6 +78,12 @@ class Settings(BaseSettings):
             self.jwt_secret == INSECURE_DEV_SECRET or len(self.jwt_secret) < 32
         ):
             raise ValueError("JWT_SECRET must be a random value of at least 32 characters in production")
+        return self
+
+    @model_validator(mode="after")
+    def check_eta_sample_sizes(self) -> "Settings":
+        if self.eta_prep_min_samples > self.eta_prep_history_size:
+            raise ValueError("ETA_PREP_MIN_SAMPLES must not exceed ETA_PREP_HISTORY_SIZE")
         return self
 
 

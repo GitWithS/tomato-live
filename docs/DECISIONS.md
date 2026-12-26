@@ -137,3 +137,33 @@ per consecutive 429 up to 900 s, reset by a success) that does not assume a dail
 8 s deadline (monotonic) covers the whole conversation; each request gets only the time left and the
 in-flight request is cancelled at the deadline. Never logged: the question, tool results, request/response
 bodies, the key. The free tier may use submitted content: synthetic competition data only.
+
+## ADR-0014 Rider position in Postgres and explainable ETA estimates
+Position: migration 0007 adds `riders.last_lat`, `last_lng`, `position_at` (NULLable; a CHECK makes the three
+all-or-nothing and in range) and a partial index for preparation history. Backward-compatible: the previous
+release runs unchanged on this schema (its own test suite passes on it), so a rollback needs no downgrade.
+Roll back only with `up -d --no-deps api worker`: the previous image's `migrate` service would not know
+revision 0007. The ping stays ONE statement: a CTE locks the rider row and reads `clock_timestamp()` ONCE from
+the locked row; that one value sets `last_seen_at` and the whole `(last_lat, last_lng, position_at)`
+observation, which is stored whole or not at all (kept whole if the clock ever stepped back). Pings to one
+rider are serialised by the row lock, so a ping recorded earlier never overwrites one recorded later. The
+order is the order in which the SERVER records pings: the frozen ping contract has no device timestamp, so a
+ping delayed in transit cannot be told apart from a fresh one. Redis GEO is unchanged and still serves
+dispatch only.
+Model (`app/eta/model.py`, pure): haversine straight-line distance x `ETA_ROAD_FACTOR` (1.3, an assumption,
+>= 1) at `ETA_RIDER_SPEED_KMH` (20); each leg shows straight-line and road distance; seconds are rounded UP.
+No traffic data; no estimate is a guaranteed time. `kind`: `estimate` (assigned rider's latest position, at
+most `ETA_POSITION_MAX_AGE_SECONDS` = 60 old), `earliest` (optimistic lower bound: no rider or no fresh
+position, pickup assumed as soon as possible), `none` (with `reason`). ACCEPTED: ready = `accepted_at` + prep,
+prep = median of the restaurant's newest 20 OTHER orders that reached READY with `ready_at >= accepted_at`
+when there are >= 5, else `avg_prep_seconds`; overdue prep counts as zero and is flagged. READY: travel only.
+PICKED_UP: rider to customer, or `none` without a fresh position. PLACED, DELIVERED, CANCELLED: `none`.
+Missing or invalid coordinates (NaN, infinity, out of range) give no estimate for that leg, never an
+exception or a guess. Settings are validated at startup.
+API: `GET /api/orders/{id}/eta` (extra endpoint; same access rule as the order; computed per request from the
+latest stored position). No coordinates for any role. SSE: only with `GET /track?include=eta` (opt-in:
+existing clients and their exact frame sequence are unchanged), `event: eta` frames WITHOUT `id:`, never
+stored in `order_events`: after the replay, after any read that delivered events, and at each heartbeat
+tick; sent only on a structural change (status, kind, reason, prep basis/overdue, legs) or an arrival moved
+by >= `ETA_SSE_MIN_CHANGE_SECONDS` (30) - a newer `position_at` alone sends nothing; never once the order has
+finished; an ETA failure skips the frame, not the stream. Not in this ADR: delay classification, support tools.

@@ -14,6 +14,7 @@ from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
 from app.core.redis import create_redis
 from app.core.request_id import RequestIdMiddleware
+from app.eta.router import router as eta_router
 from app.eval.router import router as eval_router
 from app.health.router import router as health_router
 from app.orders.router import router as orders_router
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit_router)
     app.include_router(tracking_router)
     app.include_router(support_router)
+    app.include_router(eta_router)
     return app
 
 
