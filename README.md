@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for India AI Open 2026 (Round 2, Software Engineer — Backend).
 
-> Status: **Core backend implemented and deployed; local load testing completed.** Deployed commit: `9329845`.
+> Status: **Core backend implemented and deployed; local load testing completed.** Deployed commit: `3baf082`.
 
 ## Architecture in one paragraph
 A FastAPI API plus a queue-driven dispatch worker. PostgreSQL 16 is the source of truth for every invariant
@@ -22,8 +22,8 @@ Live deployment: [Interactive API documentation](https://tomato-live-sakshi.indi
 [Health check](https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/health/live). The root URL has no
 page (an API answers 404 there, in its standard error format).
 
-The deployed commit is `9329845`: the order lifecycle, queue-driven dispatch, SSE
-tracking, rider position and ETA, and AI support. The load-test tooling in `loadtest/` and the results below
+The deployed commit is `3baf082`: the order lifecycle, queue-driven dispatch, SSE
+tracking with live rider location and ETA, and AI support. The load-test tooling in `loadtest/` and the results below
 are local only and are not part of the deployed service.
 
 ## Run locally

@@ -2,9 +2,9 @@
 
 ## Current phase
 Day 1 and Day 2 complete. Day 3: tracking (Milestone 1), AI support (4a, 4b) and rider position + ETA
-(Milestone 2) done and deployed (9329845, see Deployment); local load test done; README updated.
-Day 4: Milestone 5 (rider location on the tracking stream) implemented and tested, not yet deployed.
-Remaining: deploy Milestone 5, final submission check (deadline moved to 27 Dec, end of day).
+(Milestone 2) done and deployed; local load test done; README updated.
+Day 4: Milestone 5 (rider location on the tracking stream) done and deployed (3baf082, see Deployment).
+Remaining: final submission check (deadline moved to 27 Dec, end of day).
 
 
 ## Done
@@ -73,7 +73,7 @@ Remaining: deploy Milestone 5, final submission check (deadline moved to 27 Dec,
   stored position is sent as soon as the order becomes eligible, without waiting for a ping. Woken by the
   hub's one shared poll (pings send no NOTIFY). Location and ETA frames on by default, `?include=none` for
   events only. /docs tagline matches the README; version 0.9.0 (pre-stable). 531 tests passing locally in three
-  consecutive full-suite runs (18 new; each of nine deliberate breaks caught). Not yet deployed
+  consecutive full-suite runs (18 new; each of nine deliberate breaks caught). Deployed 27 Dec (3baf082, no migration)
 - Day 3 local load test (`loadtest/`, results in README and `docs/loadtest/<run_id>/`): isolated database
   `tomato_load` and Redis db 2, its own API on port 8100, 50,000 seeded orders, open-loop arrivals through the
   real lifecycle with queue-driven dispatch; correctness, performance and validity judged separately.
@@ -82,8 +82,7 @@ Remaining: deploy Milestone 5, final submission check (deadline moved to 27 Dec,
   Two runs (300 and 80 riders) invalid for performance: the load generator saturated; correctness passed
 
 ## Next
-- Deploy Milestone 5 (with approval; no migration), verify location frames live, update the deployed commit
-  in README/STATUS; then the final submission check (git status, lint, tests, CI, production health)
+- Final submission check (git status, lint, tests, CI, production health). No new features before it
 - Review and resolve the known dispatch `rider_id` privacy gap before any further release (a known
   limitation requiring review, not a confirmed exploitable vulnerability; see Known limitations)
 - After submission: reboot the VM for the pending security update (planned, not urgent); set an Azure cost
@@ -110,12 +109,14 @@ ADR-0005 organiser questions. (Deployment target resolved: Azure for Students VM
 ## Deployment
 - Azure for Students VM (Standard_B2als_v2, India South Central), Docker Compose: api, worker,
   postgres (named volume tomato-live_pgdata), redis, caddy (HTTPS). Only ports 22/80/443 are open.
-- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: 9329845, Milestone 2;
-  includes 4b). Verified 26 Dec: commit on the server, alembic 0007_rider_position, ETA endpoint 401 without
-  a token, POST /api/support/ask present in the production OpenAPI
+- Live: https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs (deployed: 3baf082, Milestone 5;
+  includes Milestone 2 and 4b). Verified 27 Dec: commit 3baf082 on the server, api healthy, /health/live ok,
+  version 0.9.0 in the production OpenAPI, no errors in the api/worker logs; a live check of location frames
+  on production was not run (covered by the local tests). Verified 26 Dec (9329845): alembic
+  0007_rider_position, ETA endpoint 401 without a token, POST /api/support/ask in the production OpenAPI
 - GEMINI_API_KEY lives only in the server's .env (mode 600), entered with `read -s`; latest backup
-  `tomato-20261226-065938.sql.gz` (before the Milestone 2 migration). Rollback image: check
-  `docker image ls tomato-live-app` on the server before relying on it (not recorded here)
+  `tomato-20261226-182642.sql.gz` (UTC, before the Milestone 5 deploy). Rollback image:
+  `tomato-live-app:previous` (351300c07b33, commit 9329845), tagged before the Milestone 5 build
 - The VM reports "System restart required" (pending security update): reboot after submission, then check
   that all containers are back
 - Redeploy only after local tests and green CI, with the redeploy-only sequence (pins the tested commit;
