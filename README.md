@@ -106,10 +106,14 @@ These are measurements on one development laptop. They are **not** proof of prod
   - The generator reached 100% of a core at 0.6 orders/s; its correctness checks passed.
   - It showed that this generator can't drive 300 riders on this machine, which is why the valid runs use smaller fleets.
 
-### Not completed
-- **2× peak (4.2 orders/s)** and **the 3,000-rider ping-only test** were not run. In the higher-load experiments the single-process load generator on this laptop became the limiting factor, so at these sizes the runs were expected to be invalid. Running them properly would need the generator split across several processes or a second machine. That didn't fit the time budget.
-- **No 24-hour soak test.**
-- **No load test of the production VM.** This is deliberate: the live deployment is not load-tested.
+### Benchmark scope and limitations
+The benchmarks focused on sustained average and assumed peak order-arrival rates on the available development machine.
+
+- Higher-scale tests (4.2 orders/s and a 3,000-rider ping simulation) were outside the validated benchmark scope, because the single-process load generator became the limiting factor.
+- No 24-hour soak test was conducted.
+- The production VM was deliberately excluded, to avoid affecting the live competition deployment.
+
+The server's maximum capacity has not been established. The reported results represent measured local performance under the documented workloads, not production capacity.
 
 ### What these results show, and what they don't
 - **Throughput:** on this laptop, the system sustained 2.1 orders/s for 10 minutes.
