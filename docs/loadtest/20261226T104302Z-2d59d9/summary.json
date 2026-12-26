@@ -1,0 +1,374 @@
+{
+  "offered_orders_per_sec": 2.1,
+  "scheduled_orders_per_sec": 2.067,
+  "achieved_orders_per_sec": 2.067,
+  "orders_scheduled_in_window": 1240,
+  "orders_in_window": 1240,
+  "endpoints": {
+    "eta_get": {
+      "requests": 4245,
+      "rate_per_s": 7.08,
+      "p50_ms": 18.5,
+      "p95_ms": 69.2,
+      "p99_ms": 315.4,
+      "max_ms": 2573.6,
+      "ok": 4245,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 4245
+      }
+    },
+    "offer_accept": {
+      "requests": 1219,
+      "rate_per_s": 2.03,
+      "p50_ms": 39.2,
+      "p95_ms": 135.4,
+      "p99_ms": 458.5,
+      "max_ms": 1860.1,
+      "ok": 1219,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1219
+      }
+    },
+    "offer_reject": {
+      "requests": 232,
+      "rate_per_s": 0.39,
+      "p50_ms": 37.7,
+      "p95_ms": 165.6,
+      "p99_ms": 475.5,
+      "max_ms": 867.6,
+      "ok": 232,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 232
+      }
+    },
+    "offers_poll": {
+      "requests": 8000,
+      "rate_per_s": 13.33,
+      "p50_ms": 31.0,
+      "p95_ms": 101.4,
+      "p99_ms": 577.2,
+      "max_ms": 2127.6,
+      "ok": 8000,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 8000
+      }
+    },
+    "order_cancel": {
+      "requests": 29,
+      "rate_per_s": 0.05,
+      "p50_ms": 51.1,
+      "p95_ms": 336.4,
+      "p99_ms": 1051.4,
+      "max_ms": 1051.4,
+      "ok": 29,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 29
+      }
+    },
+    "order_create": {
+      "requests": 1240,
+      "rate_per_s": 2.07,
+      "p50_ms": 66.6,
+      "p95_ms": 229.6,
+      "p99_ms": 688.8,
+      "max_ms": 1999.4,
+      "ok": 1240,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "201": 1240
+      }
+    },
+    "order_get": {
+      "requests": 4245,
+      "rate_per_s": 7.08,
+      "p50_ms": 41.1,
+      "p95_ms": 112.3,
+      "p99_ms": 560.1,
+      "max_ms": 3009.0,
+      "ok": 4245,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 4245
+      }
+    },
+    "payment_webhook": {
+      "requests": 1211,
+      "rate_per_s": 2.02,
+      "p50_ms": 57.9,
+      "p95_ms": 152.5,
+      "p99_ms": 540.3,
+      "max_ms": 1093.2,
+      "ok": 1211,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1211
+      }
+    },
+    "ping": {
+      "requests": 4800,
+      "rate_per_s": 8.0,
+      "p50_ms": 41.9,
+      "p95_ms": 147.9,
+      "p99_ms": 678.2,
+      "max_ms": 3009.0,
+      "ok": 4800,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 4800
+      }
+    },
+    "status_accept": {
+      "requests": 1214,
+      "rate_per_s": 2.02,
+      "p50_ms": 57.6,
+      "p95_ms": 135.8,
+      "p99_ms": 512.3,
+      "max_ms": 1786.6,
+      "ok": 1214,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1214
+      }
+    },
+    "status_delivered": {
+      "requests": 1230,
+      "rate_per_s": 2.05,
+      "p50_ms": 58.5,
+      "p95_ms": 157.7,
+      "p99_ms": 468.6,
+      "max_ms": 1819.4,
+      "ok": 1230,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1230
+      }
+    },
+    "status_picked_up": {
+      "requests": 1221,
+      "rate_per_s": 2.04,
+      "p50_ms": 58.7,
+      "p95_ms": 180.1,
+      "p99_ms": 890.2,
+      "max_ms": 3107.5,
+      "ok": 1221,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1221
+      }
+    },
+    "status_ready": {
+      "requests": 1218,
+      "rate_per_s": 2.03,
+      "p50_ms": 62.3,
+      "p95_ms": 174.0,
+      "p99_ms": 844.9,
+      "max_ms": 2207.5,
+      "ok": 1218,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 1218
+      }
+    },
+    "support_ask": {
+      "requests": 6,
+      "rate_per_s": 0.01,
+      "p50_ms": 29.8,
+      "p95_ms": 60.0,
+      "p99_ms": 60.0,
+      "max_ms": 60.0,
+      "ok": 6,
+      "expected_business": 0,
+      "client_errors": 0,
+      "unexpected": 0,
+      "statuses": {
+        "200": 6
+      }
+    }
+  },
+  "unexpected_total": 0,
+  "unexpected_conflicts": {},
+  "server_side": {
+    "ready_to_first_offer": {
+      "n": 1218,
+      "p50_s": 0.3,
+      "p95_s": 0.59,
+      "p99_s": 0.73
+    },
+    "ready_to_assigned": {
+      "n": 1218,
+      "p50_s": 2.32,
+      "p95_s": 32.38,
+      "p99_s": 35.21
+    },
+    "placed_to_delivered": {
+      "n": 1211,
+      "p50_s": 31.41,
+      "p95_s": 58.2,
+      "p99_s": 70.34
+    },
+    "ready_orders_in_window_without_offer": 0,
+    "final_statuses": {
+      "DELIVERED": 1340,
+      "CANCELLED": 31
+    },
+    "unfinished": [],
+    "rider_counters_after_drain": {
+      "reserved": 0,
+      "active_load": 0,
+      "dead_jobs": 0
+    }
+  },
+  "audit_before": {
+    "at": 1798281856.9642613,
+    "seconds": 0.74,
+    "ok": true,
+    "totals": {
+      "orders": 50000,
+      "offers": 50000,
+      "riders": 40
+    },
+    "jobs": {
+      "done": 8
+    },
+    "violations": {
+      "rider_counters_match": 0,
+      "rider_within_capacity": 0,
+      "assignment_matches_accepted_offer": 0,
+      "one_accepted_offer_per_order": 0,
+      "no_late_acceptance": 0,
+      "open_offer_has_timeout_job": 0,
+      "waiting_order_is_being_dispatched": 0,
+      "event_log_gap_free": 0
+    }
+  },
+  "audit_mid": {
+    "at": 1798282220.7089336,
+    "seconds": 0.69,
+    "ok": true,
+    "totals": {
+      "orders": 50727,
+      "offers": 50857,
+      "riders": 40
+    },
+    "jobs": {
+      "queued": 63,
+      "done": 1696
+    },
+    "violations": {
+      "rider_counters_match": 0,
+      "rider_within_capacity": 0,
+      "assignment_matches_accepted_offer": 0,
+      "one_accepted_offer_per_order": 0,
+      "no_late_acceptance": 0,
+      "open_offer_has_timeout_job": 0,
+      "waiting_order_is_being_dispatched": 0,
+      "event_log_gap_free": 0
+    }
+  },
+  "audit_after": {
+    "at": 1798282570.6944232,
+    "seconds": 0.34,
+    "ok": true,
+    "totals": {
+      "orders": 51371,
+      "offers": 51693,
+      "riders": 40
+    },
+    "jobs": {
+      "queued": 1,
+      "done": 3465
+    },
+    "violations": {
+      "rider_counters_match": 0,
+      "rider_within_capacity": 0,
+      "assignment_matches_accepted_offer": 0,
+      "one_accepted_offer_per_order": 0,
+      "no_late_acceptance": 0,
+      "open_offer_has_timeout_job": 0,
+      "waiting_order_is_being_dispatched": 0,
+      "event_log_gap_free": 0
+    },
+    "authoritative": true
+  },
+  "queue": {
+    "growing": false,
+    "median_due_first_third": 0,
+    "median_due_last_third": 0,
+    "max_due": 5
+  },
+  "resource_peaks": {
+    "api_cpu": 0.679,
+    "api_rss_mb": 216.1,
+    "worker1_cpu": 0.07,
+    "worker2_cpu": 0.064,
+    "conns": 31,
+    "lock_waits": 0,
+    "due_jobs": 5,
+    "running_jobs": 2,
+    "deadlocks": 0
+  },
+  "generator_cpu_max": 0.669,
+  "fleet_generator_cpu_max": {},
+  "sse": {
+    "streams": 130,
+    "eta_frames": 767,
+    "end_frames": 130
+  },
+  "drain": {
+    "seconds": 50.0,
+    "flows_unfinished": 0,
+    "deliveries_started": 1340,
+    "deliveries_unfinished": 0,
+    "offer_loops_not_stopped": 0,
+    "quiescent": true,
+    "assigned_still_open_count": 0,
+    "assigned_without_delivery_task": [],
+    "assigned_without_delivery_task_count": 0,
+    "pending_offers_after_boundary": 0,
+    "task_failures": {}
+  },
+  "window_epoch": [
+    1798281920.7082584,
+    1798282520.7082584
+  ],
+  "verdict": {
+    "correctness": "PASS",
+    "correctness_problems": [],
+    "performance": "PASS",
+    "performance_problems": [],
+    "valid": true,
+    "validity_problems": [],
+    "success": true
+  }
+}
