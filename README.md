@@ -18,8 +18,9 @@ Deployed on a single **Azure** virtual machine funded by **Azure for Students cr
 itself, it is paid from that credit. The project adds no other paid services, no card payments and no billing
 upgrades (zero additional cost).
 
-Live deployment: [Tomato Live API](https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com) ·
-[Interactive API documentation](https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs).
+Live deployment: [Interactive API documentation](https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/docs) ·
+[Health check](https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/health/live). The root URL has no
+page (an API answers 404 there, in its standard error format).
 
 The deployed commit is `9329845`: the order lifecycle, queue-driven dispatch, SSE
 tracking, rider position and ETA, and AI support. The load-test tooling in `loadtest/` and the results below
