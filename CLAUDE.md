@@ -1,14 +1,21 @@
 # CLAUDE.md — Tomato Live
 
 **Tomato Live — Intelligent Delivery Orchestration Engine.**
-Correct by construction. Intelligent by design. Proven under load.
+Correct by construction. Intelligent by design. Load-tested locally, with correctness verified under
+sustained workloads.
+
+> **Note (26 Dec 2026):** parts of this file describe the original plan. Where it differs from the code, the
+> code, the ADRs in `docs/DECISIONS.md` and the README are authoritative. Corrected below: no Groq provider
+> (Gemini only, ADR-0013), deployment on an Azure for Students VM (ADR-0015), no deployment profiles, idle
+> quiet mode or batching flag, and benchmark evidence in `docs/loadtest/` (not `reports/`).
+
 
 Read this file and `docs/STATUS.md` at the start of every session. Architecture is FROZEN; changing anything
 below needs a new entry in `docs/DECISIONS.md` approved by the human author.
 
 ## 0. Workflow rules (mandatory)
 - The human author creates every file, runs every command and makes every commit. AI only suggests code.
-- Never fabricate test results, benchmarks or metrics. Reports in `reports/` come only from real runs.
+- Never fabricate test results, benchmarks or metrics. Benchmark evidence in `docs/loadtest/` comes only from real runs.
 - Zero budget: never add paid services, paid API keys or anything that enables billing.
 
 ## 1. Frozen API contract (never rename paths, keys or headers)
@@ -51,7 +58,7 @@ Every non-2xx: `{"error":{"code":"UPPER_SNAKE","message":"...","details":{},"req
 - Offline sweeps do not remove GEO entries. Offline-offer cancellation re-checks the rider is still OFFLINE.
 - Eligible = ONLINE (official 60 s rule) AND `active_load + reserved < capacity`. Per-order cooldown only.
 - Wording: "nearest eligible rider in the observed candidate snapshot, with transactional revalidation".
-- `BATCHING_ENABLED=false` by default (documented deviation when on).
+- No order batching (not implemented).
 
 ## 5. Job queue
 - Claim in its OWN short transaction, then commit (releasing the job-row lock) before any domain work:
@@ -70,16 +77,16 @@ Every non-2xx: `{"error":{"code":"UPPER_SNAKE","message":"...","details":{},"req
 round); total = Σ qty × unit_price ≤ NUMERIC(12,2). Webhook amount must equal total exactly; no conversion.
 
 ## 7. AI support
-- Genuine tool calling via an OpenAI-compatible client: Gemini free tier (primary), Groq free tier (secondary).
+- Genuine tool calling via an OpenAI-compatible client: Gemini free tier only (ADR-0013); no secondary provider.
 - Tools read-only and server-bound (order id from the authenticated request, never from the model).
 - Model output = `{intent, template_id, evidence_ids}` only; the server renders the whole answer.
 - `source:"llm"` only after a real successful tool-calling round trip that validated; otherwise
-  `source:"deterministic"` + `fallback_reason` (`llm_error|timeout|validation_failed|llm_quota|llm_disabled`).
+  `source:"deterministic"` + `fallback_reason` (the ADR-0013 set: `llm_disabled`, `timeout`, `quota`, `rate_limited`,
+  `budget_exhausted`, `provider_error`, `no_tool_call`, `invalid_model_output`, `internal_error`).
 
 ## 8. Zero-cost deployment
-- Profiles: `split` (api + worker containers; Oracle VM) and `single` (`RUN_WORKER_IN_PROCESS=true`; PaaS).
-- Idle quiet mode: with no due jobs and no ONLINE riders, the worker stops querying Postgres until woken
-  (lets Neon scale to zero). Redis: no client health-check pings; count commands in simulator reports.
+- One Azure for Students VM funded by student credit (ADR-0015): api and worker containers, PostgreSQL,
+  Redis and Caddy under Docker Compose. No other paid services, no card, no billing upgrades.
 - Heavy load tests run locally; cloud resources are for evaluation rehearsals only.
 
 ## 9. Conventions and commands

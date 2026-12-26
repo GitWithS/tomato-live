@@ -25,6 +25,44 @@ The deployed commit is `9329845`: the order lifecycle, queue-driven dispatch, SS
 tracking, rider position and ETA, and AI support. The load-test tooling in `loadtest/` and the results below
 are local only and are not part of the deployed service.
 
+## Run locally
+Requirements: Python 3.12, Docker (for PostgreSQL 16 and Redis 7), `make`.
+
+```bash
+cp .env.example .env   # local settings (development secrets only)
+make up                # PostgreSQL + Redis in Docker, waits until healthy
+make install           # .venv with the app and dev dependencies
+make migrate           # alembic upgrade head
+make dev               # API on http://localhost:8000 (docs at /docs)
+make worker            # in a second terminal: dispatch, offer timeouts, presence sweep
+```
+
+Tests and lint (the same commands CI runs; the tests use real PostgreSQL and Redis and create their own
+`tomato_test` database):
+
+```bash
+make test
+make lint
+```
+
+AI support is optional: set `GEMINI_API_KEY` in `.env` to enable Gemini tool calling; without it,
+`/api/support/ask` returns the deterministic answer with `fallback_reason: llm_disabled`.
+
+## Evaluate the API
+- **Interactive documentation:** `/docs` lists every endpoint and schema; health at `/health/live`.
+- **Test actors:** `POST /api/eval/actors` creates synthetic restaurants, customers and riders near a point and
+  returns a bearer token for each (it never creates admins). It is enabled only when the server runs with
+  `EVAL_ENABLED=true`; otherwise it returns 404 by design. Example body:
+  `{"restaurants": 1, "customers": 1, "riders": 2, "near": {"lat": 12.9716, "lng": 77.5946}}`.
+  Use a token with **Authorize** in `/docs`.
+- **Order lifecycle to try:** customer `POST /api/orders` (header `Idempotency-Key`) → signed
+  `POST /api/payments/webhook` (`X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`, body
+  `{"id", "type": "payment.succeeded", "data": {"order_id", "amount"}}`) → restaurant
+  `POST /api/orders/{id}/status` ACCEPTED, then READY → the worker offers the order to a nearby ONLINE rider
+  (riders become ONLINE by sending `POST /api/riders/{id}/location`) → rider `GET /api/riders/{id}/offers` and
+  `POST .../offers/{offerId}/accept` → PICKED_UP → DELIVERED. Follow it live with `GET /api/orders/{id}/track`
+  (SSE; add `?include=eta` for ETA frames) and `GET /api/orders/{id}/eta`.
+
 ## AI support
 `POST /api/support/ask` uses **genuine tool calling with Gemini** (`gemini-3.5-flash-lite`, free tier): the
 model reads the real order through data tools and chooses from fixed answer templates (ADR-0013). Our own

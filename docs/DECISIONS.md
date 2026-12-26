@@ -167,3 +167,12 @@ stored in `order_events`: after the replay, after any read that delivered events
 tick; sent only on a structural change (status, kind, reason, prep basis/overdue, legs) or an arrival moved
 by >= `ETA_SSE_MIN_CHANGE_SECONDS` (30) - a newer `position_at` alone sends nothing; never once the order has
 finished; an ETA failure skips the frame, not the stream. Not in this ADR: delay classification, support tools.
+
+## ADR-0015 Deployment on an Azure for Students VM (supersedes ADR-0009)
+Oracle Cloud Always Free and Koyeb both required a payment card, which the zero-budget rule excludes. The
+service runs on one Azure VM (Standard_B2als_v2, India South Central) funded by Azure for Students credit,
+with Docker Compose running api, worker, PostgreSQL (named volume), Redis and Caddy (HTTPS); only ports
+22/80/443 are open. Secrets live only in the server's `.env`. Redeploys pin a tested commit, take a database
+backup before migrating, and leave the running version untouched if a migration fails. The deployment files
+are generated on the server and are not in this repository. The ADR-0009 profiles (`split`/`single`), idle
+quiet mode and Neon/Upstash budgets were not implemented, because a single always-on VM does not need them.
