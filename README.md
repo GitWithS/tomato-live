@@ -70,6 +70,40 @@ AI support is optional: set `GEMINI_API_KEY` in `.env` to enable Gemini tool cal
   receive rider coordinates. `?include=none` gives the events only. `GET /api/orders/{id}/eta` returns the
   same ETA.
 
+## Test logins
+There are no passwords: every request uses a bearer token (`Authorization: Bearer <token>`).
+- **Customers, restaurants and riders:** create them with `POST /api/eval/actors` (enabled on the live
+  deployment with `EVAL_ENABLED=true`):
+  ```bash
+  curl -s -X POST https://tomato-live-sakshi.indiasouthcentral.cloudapp.azure.com/api/eval/actors \
+    -H 'Content-Type: application/json' \
+    -d '{"restaurants": 1, "customers": 1, "riders": 2, "near": {"lat": 12.9716, "lng": 77.5946}}'
+  ```
+  The response gives an `id` and a `token` for each actor; paste a token into **Authorize** in `/docs`.
+- **Admin:** no HTTP endpoint can create an admin, by design. Locally, `.venv/bin/python -m app.auth.cli admin`
+  prints an admin token (for example for `GET /api/admin/audit`); the production admin token is not published.
+- **Payment webhook:** no token; requests are signed with the webhook secret mandated by the brief
+  (`PAYMENT_WEBHOOK_SECRET`, see `.env.example`).
+
+## Feature status
+| Feature | Status |
+|---|---|
+| Order lifecycle with an enforced state machine and per-role permissions | Done |
+| Idempotent order creation (`Idempotency-Key`) | Done |
+| Signed payment webhook (HMAC-SHA256, exact amount, duplicate events rejected) | Done |
+| Queue-driven dispatch: nearest eligible rider, 30 s offers, accept/reject, timeout, re-dispatch | Done |
+| Rider presence (offline after 60 s without a ping) and rider capacity | Done |
+| Live tracking over SSE with replay by `Last-Event-ID` | Done |
+| Live rider location on the tracking stream (order's customer and admins only) | Done (Milestone 5) |
+| ETA: `GET /api/orders/{id}/eta` and `event: eta` frames | Done (no traffic data) |
+| AI support: Gemini tool calling on real order data, deterministic fallback | Done |
+| Admin invariant audit (`GET /api/admin/audit`) | Done |
+| Evaluator test hook (`POST /api/eval/actors`) | Done |
+| Delay classification (why an order is late) | Not implemented |
+| Hiding `dispatch.current_offer.rider_id` from customers on `GET /api/orders/{id}` | Known gap, not fixed |
+| 50,000 orders/day | Not demonstrated (local load test only, see below) |
+| Deployment | Done: Azure VM, commit `3baf082` |
+
 ## AI support
 `POST /api/support/ask` uses **genuine tool calling with Gemini** (`gemini-3.5-flash-lite`, free tier): the
 model reads the real order through data tools and chooses from fixed answer templates (ADR-0013). Our own
@@ -171,7 +205,18 @@ The server's maximum capacity has not been established. The reported results rep
   - real network latency (client and server share a machine);
   - real traffic patterns.
 
-## AI assistance
+## AI assistance and usage log
 This project was built with AI assistance (Claude) for design review, mentoring, and drafting code and tests.
 The author reviewed, ran, tested, integrated and committed every change, and is responsible for every
-engineering decision.
+engineering decision. Every test result and benchmark figure in this repository comes from real runs by the
+author; none was produced or estimated by AI.
+
+| Stage | How AI was used | What the author did |
+|---|---|---|
+| Design (Day 1) | drafted CLAUDE.md, the ADRs and the test plan from the brief; compared alternatives | chose the architecture and approved each ADR |
+| Core backend (Day 2) | drafted code and tests for orders, payments, the job queue, presence and dispatch | reviewed, ran the tests against real PostgreSQL and Redis, set up CI, committed |
+| Tracking, AI support, ETA (Day 3) | drafted Milestones 1, 4a/4b and 2, including the Gemini tool-calling safeguards | reviewed each patch over several revision rounds, ran the suites and live checks, deployed |
+| Load test (Day 3) | drafted the isolated harness and the wording of the results | ran every load test, judged which runs were valid, approved the reported figures |
+| Milestone 5 and docs (Day 4) | drafted rider location on the tracking stream, ARCHITECTURE.md and documentation fixes | required the privacy and staleness changes in review, applied the files, ran the full suite, deployed |
+| Deployment | wrote the deploy, backup and rollback steps | ran every command on the Azure VM |
+| Runtime | none besides `POST /api/support/ask`, which uses Gemini tool calling (see "AI support") | chose Gemini's free tier and the safeguards |

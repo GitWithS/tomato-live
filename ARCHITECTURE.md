@@ -49,6 +49,27 @@ Code layout: `app/orders`, `app/payments`, `app/riders`, `app/dispatch`, `app/jo
 `app/tracking` (SSE), `app/eta`, `app/support`, `app/eval`, `app/audit`, `app/auth`, `app/core` (config,
 database, errors, events, logging).
 
+## Data model
+
+PostgreSQL tables (migrations in `alembic/versions/`); the constraints are where the invariants live.
+
+| Table | Holds | Key constraints |
+|---|---|---|
+| `users` | every actor, with `role` (customer, restaurant, rider, admin) | role is one of the four |
+| `restaurants` | position, `avg_prep_seconds` | coordinates in range |
+| `riders` | `capacity`, `active_load`, `reserved`, `status` (ONLINE/OFFLINE), `last_seen_at`, last position (`last_lat`, `last_lng`, `position_at`) | `active_load + reserved <= capacity`, both >= 0; position all-or-nothing and in range |
+| `orders` | customer, restaurant, `status`, `total` (numeric), `payment_status`, delivery point, `rider_id`, `event_seq`, one timestamp per status | status is one of the six; `total > 0` |
+| `order_items` | name, `qty`, `unit_price` per order | qty 1..100, price > 0 |
+| `order_events` | append-only log: `(order_id, seq)`, `type`, `payload` | primary key `(order_id, seq)`; `seq = orders.event_seq + 1` under the order lock |
+| `idempotency_keys` | customer, key, request hash, stored response | one row per (customer, key) |
+| `webhook_events` | processed payment event ids | primary key on the event id (duplicates rejected) |
+| `payments` | amount and status per order | at most one `succeeded` payment per order (partial unique index) |
+| `dispatch_offers` | order, rider, `status`, `attempt`, `distance_m`, `expires_at`, `responded_at` | one PENDING and one ACCEPTED offer per order (partial unique indexes); an ACCEPTED offer must have been answered before `expires_at` |
+| `jobs` | `kind`, `payload`, `status`, `run_at`, `attempts`, `reschedules`, lease (`lease_token`, `lease_expires_at`) | a running job always has a lease; `dedupe_key` unique while queued or running |
+
+Redis holds one GEO set of rider positions (plus each position's version), rebuilt from PostgreSQL by the next
+ping if lost.
+
 ## Order lifecycle
 
 ```
@@ -150,6 +171,20 @@ One Azure for Students VM (ADR-0015) runs Docker Compose with `api`, `worker`, P
 Redis and Caddy (HTTPS); only ports 22, 80 and 443 are open, and secrets live only in the server's `.env`.
 Redeploys pin a tested commit, back up the database first and keep the previous image for rollback. The
 deployment files are generated on the server and are not in this repository.
+
+## Trade-offs
+
+| Choice | Instead of | Why | Cost |
+|---|---|---|---|
+| PostgreSQL job queue, enqueued in the same transaction as the change (ADR-0002) | Redis Streams, Celery, Kafka | a READY order can never lose its dispatch job; one less system to run | lower throughput ceiling than a dedicated broker; fine at the target volume |
+| PostgreSQL decides, Redis only searches (ADR-0003) | Redis as the presence/position authority | no correctness decision depends on Redis; Redis loss only slows dispatch | an extra PostgreSQL re-check per candidate |
+| Locks first, then one clock read; constraints for accept vs timeout (ADR-0004) | application-level timing checks | a late acceptance is unrepresentable in the database | more careful lock ordering in every write path |
+| Riders poll for offers | push to riders | the brief's contract is a polling endpoint; simple and stateless | up to one poll interval of extra latency |
+| SSE woken by LISTEN/NOTIFY plus one shared 5 s poll (ADR-0011) | WebSockets; per-stream polling | one-way updates fit SSE; replay by `Last-Event-ID`; the poll costs one query per process, not per stream | needs a direct (non-pooled) PostgreSQL connection; at most 5 s delay if a notification is lost |
+| Rider pings send no NOTIFY (ADR-0016) | a notification per ping | pings every 5 s per rider would flood the listener | location reaches a stream within about one poll interval |
+| AI chooses templates and evidence, the server renders (ADR-0012, ADR-0013) | free-text model answers | answers cannot state facts the data contradicts; deterministic fallback keeps the core independent of the model | answers are less free-form |
+| Straight-line ETA with a road factor (ADR-0014) | a routing or traffic service | zero cost, explainable, no external dependency | no traffic; an estimate, never a guarantee |
+| One VM with Docker Compose (ADR-0015) | managed services | zero additional cost; everything in one place | single point of failure; no horizontal scaling shown |
 
 ## Known limitations
 
