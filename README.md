@@ -163,7 +163,7 @@ The server's maximum capacity has not been established. The reported results rep
 ### What these results show, and what they don't
 - **Throughput:** on this laptop, the system sustained 2.1 orders/s for 10 minutes.
 - **Latency at that load:** p95 was below 250 ms on every key endpoint, and READY → first offer dispatch was below 1 second at p95.
-- **Correctness:** every check passed.
+- **Correctness:** all reported correctness audits and workload checks passed.
 - **Maximum capacity:** in the higher-load experiments the load generator became the limiting factor, so **the server's maximum capacity has not been established**.
 - **Not shown:**
   - production capacity (the Azure VM is a different machine);
@@ -172,5 +172,6 @@ The server's maximum capacity has not been established. The reported results rep
   - real traffic patterns.
 
 ## AI assistance
-This project is built with AI assistance (Claude) for design review, mentoring and code suggestions.
-All code is written, run, tested and committed by the author, who is responsible for every decision.
+This project was built with AI assistance (Claude) for design review, mentoring, and drafting code and tests.
+The author reviewed, ran, tested, integrated and committed every change, and is responsible for every
+engineering decision.
